@@ -6,11 +6,12 @@ never stored). The CSV has one row per wrestler of every finished Rumble.
 
 import csv
 import io
+from datetime import datetime
 
 from . import __version__, scoring
 
 CSV_COLUMNS = [
-    "rumble_id", "event", "label", "date", "entrants", "player", "number", "wrestler",
+    "rumble_id", "event", "label", "date", "created_utc", "entrants", "player", "number", "wrestler",
     "non_roster", "eliminations", "opponent_eliminations", "final_four",
     "winner", "points", "player_total", "rumble_won_by",
 ]
@@ -26,6 +27,19 @@ def _cell(value):
     if isinstance(value, str) and value.startswith(_FORMULA_START):
         return "'" + value
     return value
+
+
+def local_date(created, tz=None):
+    """The date of a stored UTC timestamp in this computer's time zone (or
+    ``tz``), the date History shows: a Rumble at 9 pm Eastern is stored as
+    the next day in UTC."""
+    try:
+        when = datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return str(created)[:10]
+    if when.tzinfo is None:
+        return when.date().isoformat()
+    return when.astimezone(tz).date().isoformat()
 
 
 def finished(data):
@@ -54,8 +68,9 @@ def to_json(data):
             "totals": scoring.all_time_totals(data["rumbles"])}
 
 
-def to_csv(data):
-    """The finished Rumbles as CSV text, one row per wrestler."""
+def to_csv(data, tz=None):
+    """The finished Rumbles as CSV text, one row per wrestler. ``date`` is
+    the local date; ``created_utc`` the full stored timestamp."""
     players = data["players"]
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
@@ -66,8 +81,8 @@ def to_csv(data):
         won_by = "tie" if lead is None else players[lead]
         for w in r["wrestlers"]:
             writer.writerow([_cell(v) for v in (
-                r["id"], r["event"], r["label"], r["created"][:10],
-                r["entrants"],
+                r["id"], r["event"], r["label"], local_date(r["created"], tz),
+                r["created"], r["entrants"],
                 players[w["player"]], w["number"], w["name"], w["non_roster"],
                 w["eliminations"], w["opponent_eliminations"],
                 w["final_four"], w["winner"], scoring.wrestler_points(w),

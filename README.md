@@ -78,7 +78,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   label can still be corrected there, and **Reopen…** makes it live again to
   fix a mistake.
   **⬇ CSV** downloads one row per wrestler of every finished Rumble (for
-  spreadsheets); **⬇ JSON** downloads everything with scores and totals.
+  spreadsheets; `date` is the local date shown in History, `created_utc` the
+  stored time); **⬇ JSON** downloads everything with scores and totals.
 
 Clicks are sent one at a time in order, so quick taps on a counter all count.
 If the data file can't be loaded, or another copy of the app is already using

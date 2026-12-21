@@ -88,6 +88,7 @@ const ui = {
   meta: {},                     // "id:event" / "id:label" -> text being typed
   confirm: null,                // "discard" | "start-over" | "quit" | "reopen"
   celebrate: null,              // id of the Rumble just finished (result card)
+  celebrateSaved: true,         // whether finishing it was saved
   dismissed: new Set(),
   stopped: false,
 };
@@ -657,7 +658,12 @@ function renderLive(r) {
             title: canFinish ? "Save the final result" : "Tick the winner first",
             onclick: async () => {
               const out = await act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.");
-              if (out) { ui.celebrate = r.id; go(`#history/${r.id}`); confetti(); }
+              if (out) {
+                ui.celebrate = r.id;
+                ui.celebrateSaved = out.saved !== false;
+                go(`#history/${r.id}`);
+                confetti();
+              }
             } },
           "🏁 Finish Rumble"),
           canFinish ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
@@ -749,7 +755,13 @@ function resultCard(r) {
       h("div", { class: "result-event" }, r.label ? `${r.event} · ${r.label}` : r.event),
       h("h2", { class: "result-title" }, headline),
       w ? h("p", {}, `#${w.number}${w.name ? ` ${w.name}` : ""} won the Rumble for ${r.players[w.player]}.`) : null,
-      h("p", { class: "muted" }, "Saved to History. Reopen it below if something needs fixing.")),
+      // Every save writes everything, so a later save that works saves
+      // this result too.
+      ui.celebrateSaved || !S.status.last_save_error
+        ? h("p", { class: "muted", "data-saved": "yes" }, "Saved to History. Reopen it below if something needs fixing.")
+        : h("p", { class: "result-unsaved", "data-saved": "no" },
+          h("strong", {}, "Not saved yet! "),
+          "The result is kept while the app runs and is saved with the next change that works. See the message above.")),
     h("div", { class: "result-actions" },
       h("a", { class: "btn primary big", href: "#rumble" }, "New Rumble"),
       h("a", { class: "btn", href: "#history" }, "All Rumbles")));

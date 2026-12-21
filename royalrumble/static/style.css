@@ -292,6 +292,7 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
   animation: bounce 1.2s ease-in-out 2; }
 .result-text { flex: 1; }
 .result-event { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; color: var(--gold); }
+.result-unsaved { color: var(--bad); }
 .result-title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; }
 .result-actions { display: flex; gap: 10px; align-items: center; }
 @keyframes bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px) rotate(-6deg); } }
