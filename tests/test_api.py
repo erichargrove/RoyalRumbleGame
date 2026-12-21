@@ -332,6 +332,12 @@ class WrestlerApiTest(GameApiTest):
         self.error(self.patch(self.r, 0, self.a, points=99))
         self.error(self.c.patch(self.wurl(self.r, "a", self.a), json={}))
 
+    def test_empty_patch_changes_nothing(self):
+        before = self.disk()
+        out = self.ok(self.patch(self.r, 0, self.a))
+        self.assertEqual(self.wrestler(out, 0, self.a)["name"], "")
+        self.assertEqual(self.disk(), before)
+
     def test_winner_implies_final_four(self):
         out = self.ok(self.patch(self.r, 0, self.a, winner=True))
         w = self.wrestler(out, 0, self.a)
@@ -448,6 +454,33 @@ class LocalOnlyTest(GameApiTest):
                             headers={"origin": "http://127.0.0.1",
                                      "sec-fetch-site": "same-origin"}))
 
+    def test_localhost_origin_with_localhost_host(self):
+        host = {"host": "localhost:8765"}
+        self.ok(self.c.post("/api/rumbles", json={"event": EVENT},
+                            headers={**host, "origin": "http://localhost:8765",
+                                     "sec-fetch-site": "same-origin"}))
+        # A different origin than the Host is refused, even a local one.
+        for origin in ("http://127.0.0.1:8765", "http://localhost:9999"):
+            r = self.c.patch("/api/rumbles/1", json={"label": "X"},
+                             headers={**host, "origin": origin})
+            self.assertEqual(r.status_code, 403, origin)
+        self.assertEqual(self.disk()["rumbles"][0]["label"], "")
+
+    def test_unexpected_error_is_500_with_headers(self):
+        c = TestClient(create_app(session=self.session),
+                       base_url="http://127.0.0.1",
+                       raise_server_exceptions=False)
+        with mock.patch.object(Game, "history",
+                               side_effect=RuntimeError("boom")), \
+                mock.patch("traceback.print_exception"):
+            r = c.get("/api/history")
+        self.assertEqual(r.status_code, 500)
+        self.assertIn("RuntimeError: boom", r.json()["detail"])
+        self.assertEqual(r.headers["x-frame-options"], "DENY")
+        self.assertEqual(r.headers["x-content-type-options"], "nosniff")
+        self.assertIn("frame-ancestors 'none'",
+                      r.headers["content-security-policy"])
+
     def test_security_headers_everywhere(self):
         for r in (self.c.get("/api/state"), self.c.get("/api/rumbles/99"),
                   self.c.post("/api/players", json={})):
@@ -471,6 +504,22 @@ class SessionTest(ApiTest):
         out = self.ok(c.post("/api/session/retry"))
         self.assertTrue(out["state"]["status"]["ready"])
         self.ok(c.post("/api/players", json={"names": ["A", "B"]}))
+
+    def test_retry_when_already_open(self):
+        c = self.client()
+        game = self.session.game
+        out = self.ok(c.post("/api/session/retry"))
+        self.assertTrue(out["state"]["status"]["ready"])
+        self.assertIs(self.session.game, game)  # not reopened
+
+    def test_start_over_refused_on_good_file(self):
+        c = self.client()
+        self.ok(c.post("/api/players", json={"names": ["A", "B"]}))
+        r = c.post("/api/session/start-over", json={"confirm": True})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("nothing to start over", r.json()["detail"])
+        self.assertTrue(r.json()["state"]["status"]["ready"])
+        self.assertEqual(self.disk()["players"], ["A", "B"])
 
     def test_corrupt_file_blocks_until_start_over(self):
         self.write("{broken")

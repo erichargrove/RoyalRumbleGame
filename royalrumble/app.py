@@ -22,6 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from . import __version__, scoring
@@ -253,10 +254,15 @@ def create_app(session: Session | None = None, data_file=None,
                                     status_code=403)
         return await call_next(request)
 
+    def locked_snapshot():
+        with session.lock:
+            return session.snapshot()
+
+    # The handlers are async, so take the lock in a worker thread: a slow
+    # save holding it must not stall the event loop and every request.
     @app.exception_handler(StoreError)
     async def _refused(_request, exc: StoreError):
-        with session.lock:
-            snap = session.snapshot()
+        snap = await run_in_threadpool(locked_snapshot)
         return JSONResponse({"detail": str(exc), "state": snap},
                             status_code=getattr(exc, "status_code", 400))
 
@@ -268,8 +274,7 @@ def create_app(session: Session | None = None, data_file=None,
 
     @app.exception_handler(NotReadyError)
     async def _not_ready(_request, exc: NotReadyError):
-        with session.lock:
-            snap = session.snapshot()
+        snap = await run_in_threadpool(locked_snapshot)
         return JSONResponse({"detail": str(exc), "state": snap},
                             status_code=503)
 
