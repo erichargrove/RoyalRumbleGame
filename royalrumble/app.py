@@ -32,6 +32,38 @@ from .store import (AlreadyRunningError, LockUnavailableError, StoreError,
                     default_data_file)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# Content types are set here, not guessed: on Windows, mimetypes reads the
+# registry, which can map .js or .css to text/plain, and with nosniff the
+# browser then refuses to run the page's script.
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".json": "application/json",
+    ".woff2": "font/woff2",
+}
+
+
+class AppStaticFiles(StaticFiles):
+    """StaticFiles with fixed content types and no-cache.
+
+    no-cache makes the browser check with the server before using its copy
+    (a cheap 304 when nothing changed), so a stale app.js never runs after
+    an upgrade.
+    """
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope,
+                                         status_code)
+        response.headers["Cache-Control"] = "no-cache"
+        if response.status_code != 304:
+            response.headers["Content-Type"] = CONTENT_TYPES.get(
+                Path(full_path).suffix.lower(), "application/octet-stream")
+        return response
 APP_ID = "royalrumble"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
@@ -423,8 +455,10 @@ def create_app(session: Session | None = None, data_file=None,
         if not page.exists():
             return PlainTextResponse("Royal Rumble Game: the web page is not "
                                      "built yet; the API is under /api.")
-        return FileResponse(page, headers={"Cache-Control": "no-cache"})
+        return FileResponse(page, media_type=CONTENT_TYPES[".html"],
+                            headers={"Cache-Control": "no-cache"})
 
     if STATIC_DIR.is_dir():
-        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+        app.mount("/static", AppStaticFiles(directory=STATIC_DIR),
+                  name="static")
     return app

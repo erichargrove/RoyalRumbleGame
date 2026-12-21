@@ -91,6 +91,9 @@ const ui = {
   stopped: false,
 };
 let flashTimer = null;
+let confirmFor = null;          // the Rumble (id:status) a discard/reopen confirm is for
+let pointerHeld = false;        // a mouse button or finger is down
+let renderDeferred = false;
 let queue = Promise.resolve();  // changes are sent one at a time, in order
 let pending = 0;
 
@@ -104,6 +107,7 @@ function flash(text, kind = "ok") {
 /** Send one change. Changes queue up rather than being dropped, so quick
  *  taps on a counter all count. Resolves to the reply, or null on error. */
 function act(method, url, json, okText) {
+  if (ui.stopped) return Promise.resolve(null);
   pending += 1;
   document.body.classList.add("busy");
   const run = async () => {
@@ -131,6 +135,13 @@ function setState(state) {
   S = state;
   ui.historyStale = true;
   const r = S.current;
+  // A discard or reopen question belongs to one Rumble in one state;
+  // don't carry it over to the next Rumble.
+  const now = r ? `${r.id}:${r.status}` : null;
+  if (now !== confirmFor) {
+    if (ui.confirm === "discard") ui.confirm = null;
+    confirmFor = now;
+  }
   if (!r || r.status !== "setup") ui.setupEntrants = null;
   // Forget typed names that are saved now (or whose Rumble is gone).
   for (const key of Object.keys(ui.names)) {
@@ -167,7 +178,10 @@ function readHash() {
   const [tab, id] = location.hash.replace(/^#/, "").split("/");
   ui.tab = tab === "history" ? "history" : "rumble";
   const open = ui.tab === "history" && /^\d+$/.test(id || "") ? Number(id) : null;
-  if (open !== ui.historyOpen) ui.detail = null;
+  if (open !== ui.historyOpen) {
+    ui.detail = null;
+    if (ui.confirm === "reopen") ui.confirm = null;
+  }
   ui.historyOpen = open;
   if (ui.tab === "history") ui.historyStale = true;
 }
@@ -190,8 +204,23 @@ async function loadHistory() {
 
 // ------------------------------------------------------------------- render
 
+// Re-rendering replaces the nodes. A click needs its press and release on
+// the same node, so a reply arriving between them would drop a fast tap.
+// While a pointer is down, wait and render right after the release (the
+// click fires first, on the nodes that were pressed).
+function holdRendering() {
+  document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+  const release = () => {
+    pointerHeld = false;
+    if (renderDeferred) { renderDeferred = false; setTimeout(render, 0); }
+  };
+  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
+  window.addEventListener("blur", release);
+}
+
 function render() {
   if (ui.stopped || !S) return;
+  if (pointerHeld) { renderDeferred = true; return; }
   const st = S.status;
   document.getElementById("data-file").textContent = st.data_file;
   document.getElementById("quit").hidden = !st.can_quit;
@@ -551,9 +580,11 @@ function counter(r, w, kind, readOnly) {
 function toggle(r, w, field, label, readOnly, title) {
   return h("label", { class: `toggle ${field}${w[field] ? " on" : ""}${readOnly ? " ro" : ""}`, title },
     h("input", { type: "checkbox", checked: w[field], disabled: readOnly, "data-key": `${field}:${wkey(w)}`,
-      onchange: () => {
+      onchange: (e) => {
         // The server's answer decides; a refused change is re-rendered back.
-        act("PATCH", wrestlerUrl(r, w), { [field]: !w[field] });
+        // Send the box's own state, not the last render's: a quick double
+        // click then sends true and false, and the second undoes the first.
+        act("PATCH", wrestlerUrl(r, w), { [field]: e.target.checked });
       } }),
     h("span", {}, label));
 }
@@ -742,8 +773,25 @@ function renderHistoryDetail() {
 // --------------------------------------------------------------------- quit
 
 async function quit() {
+  // Names still waiting for their save delay go out now, and the quit
+  // waits in the same queue behind every change, so nothing sent after
+  // the server stops and "Everything is saved" is true.
+  const r = S && S.current;
+  if (r) {
+    for (const key of Object.keys(ui.nameTimers)) {
+      const w = r.wrestlers.find((x) => wkey(x) === key);
+      if (w) saveName(r, w);
+    }
+  }
+  const p = queue.then(() => {
+    if (S && S.status.last_save_error) {
+      throw new Error("The last change could not be saved, so the app was not stopped. Fix the problem shown above first.");
+    }
+    return api("POST", "/api/quit");
+  });
+  queue = p.catch(() => null);
   try {
-    await api("POST", "/api/quit");
+    await p;
   } catch (e) {
     flash(e.message, "error");
     return;
@@ -762,6 +810,7 @@ async function quit() {
 
 async function boot() {
   setupThemes();
+  holdRendering();
   readHash();
   window.addEventListener("hashchange", () => { ui.confirm = null; readHash(); render(); });
   document.getElementById("quit").addEventListener("click", () => { ui.confirm = "quit"; renderBanners(); });
