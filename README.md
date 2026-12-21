@@ -68,7 +68,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   **−** to take one back, and the Final four, Winner and Non-roster ticks.
   Hover over a wrestler's points to see where they come from. **Finish
   Rumble** works with or without a winner ticked (the Rumble may be won by
-  a wrestler neither of you has); it shows the final card with
+  a wrestler neither of you has). With no winner ticked it asks first, so a
+  stray tap doesn't end the match. It shows the final card with
   the result (and a little confetti, unless your system asks for reduced
   motion).
 - **History** shows all-time totals per player (Rumbles won, total points,

@@ -86,7 +86,7 @@ const ui = {
   newRumble: { event: "", entrants: null, label: "" },
   setupEntrants: null,          // entrant count typed on the Setup screen
   meta: {},                     // "id:event" / "id:label" -> text being typed
-  confirm: null,                // "discard" | "start-over" | "quit" | "reopen"
+  confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish"
   celebrate: null,              // id of the Rumble just finished (result card)
   celebrateSaved: true,         // whether finishing it was saved
   dismissed: new Set(),
@@ -141,7 +141,7 @@ function setState(state) {
   // don't carry it over to the next Rumble.
   const now = r ? `${r.id}:${r.status}` : null;
   if (now !== confirmFor) {
-    if (ui.confirm === "discard") ui.confirm = null;
+    if (ui.confirm === "discard" || ui.confirm === "finish") ui.confirm = null;
     confirmFor = now;
   }
   if (!r || r.status !== "setup") ui.setupEntrants = null;
@@ -640,6 +640,39 @@ function playerPanels(r, readOnly) {
       h("div", { class: "wrestlers" }, r.wrestlers.filter((w) => w.player === p).map((w) => wrestlerCard(r, w, readOnly))))));
 }
 
+function finishRumble(r) {
+  return act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.").then((out) => {
+    ui.confirm = null;
+    if (out) {
+      ui.celebrate = r.id;
+      ui.celebrateSaved = out.saved !== false;
+      go(`#history/${r.id}`);
+      confetti();
+    } else render();
+  });
+}
+
+/** Finish Rumble. With no winner ticked it asks first, so a stray tap
+ *  doesn't end the match; the winner may simply be none of ours. */
+function finishUi(r, winner) {
+  if (winner && ui.confirm === "finish") ui.confirm = null;
+  if (ui.confirm === "finish") {
+    return h("div", { class: "confirm-inline finish-confirm" },
+      h("span", { class: "confirm-text" }, "Finish without a winner? Only do this if neither of you has the winner."),
+      h("button", { class: "btn primary", type: "button", onclick: () => finishRumble(r) }, "Finish"),
+      h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; render(); } }, "Cancel"));
+  }
+  return [
+    h("button", { class: "btn primary big", type: "button", title: "Save the final result",
+      onclick: () => {
+        if (winner) finishRumble(r);
+        else { ui.confirm = "finish"; render(); }
+      } },
+    "🏁 Finish Rumble"),
+    winner ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`) : null,
+  ];
+}
+
 function renderLive(r) {
   const winner = r.winner != null ? r.wrestlers.find((w) => w.winner) : null;
   return [
@@ -653,20 +686,7 @@ function renderLive(r) {
         h("div", { class: "head-actions" },
           metaEditor(r, "event"),
           metaEditor(r, "label"),
-          h("button", { class: "btn primary big", type: "button",
-            title: "Save the final result",
-            onclick: async () => {
-              const out = await act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.");
-              if (out) {
-                ui.celebrate = r.id;
-                ui.celebrateSaved = out.saved !== false;
-                go(`#history/${r.id}`);
-                confetti();
-              }
-            } },
-          "🏁 Finish Rumble"),
-          winner ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
-            : h("small", { class: "muted" }, "No winner ticked: the Rumble winner isn't one of ours.")))),
+          finishUi(r, winner)))),
     playerPanels(r, false),
   ];
 }

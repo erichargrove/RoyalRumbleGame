@@ -5,6 +5,7 @@ Every test works in a fresh temporary directory, never on a real data file.
 
 import json
 import os
+import random
 import shutil
 import stat
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from royalrumble import store
-from royalrumble.game import Game, empty_data
+from royalrumble.game import Game, dealt_wrestlers, empty_data
 from royalrumble.store import (AlreadyRunningError, JsonStore,
                                LockUnavailableError, StoreError)
 
@@ -305,6 +306,29 @@ class GameFileTest(TempDirTest):
         with Game(self.path) as g:
             self.assertFalse(g.store.load_failed)
             self.assertEqual(g.current()["label"], "Men's")
+
+    def test_finished_rumble_without_winner_loads(self):
+        # The Rumble may be won by a wrestler neither player holds, so a
+        # finished Rumble with no winner ticked is a valid data file.
+        data = empty_data()
+        data["players"] = ["Eric", "Friend"]
+        data["rumbles"] = [{
+            "id": 1, "event": "Royal Rumble 1997", "label": "Men's",
+            "created": "2026-01-31T01:00:00Z", "entrants": 30,
+            "status": "finished", "winner": None,
+            "wrestlers": dealt_wrestlers(30, random.Random(5))}]
+        self.write(json.dumps(data))
+        with Game(self.path) as g:
+            self.assertFalse(g.store.load_failed, g.store.load_error)
+            self.assertIsNone(g.blocked())
+            self.assertIsNone(g.current())
+            r = g.rumble(1)
+            self.assertEqual(r["status"], "finished")
+            self.assertIsNone(r["winner"])
+            hist = g.history()
+            self.assertEqual(len(hist["rumbles"]), 1)
+            self.assertIsNone(hist["rumbles"][0]["winner"])
+            self.assertEqual(hist["totals"]["rumbles"], 1)
 
     def test_invalid_game_file_blocks_changes(self):
         bad = empty_data()
