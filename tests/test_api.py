@@ -332,6 +332,13 @@ class RumbleApiTest(GameApiTest):
                                    json={"label": "Men's"}))
         self.assertEqual(out["rumble"]["label"], "Men's")
 
+    def test_finish_without_winner(self):
+        r = self.live()
+        out = self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))
+        self.assertEqual(out["rumble"]["status"], "finished")
+        self.assertIsNone(out["rumble"]["winner"])
+        self.assertEqual(out["state"]["totals"]["rumbles"], 1)
+
     def test_one_unfinished_rumble(self):
         self.create()
         self.assertIn("current Rumble",
@@ -353,8 +360,6 @@ class RumbleApiTest(GameApiTest):
 
     def test_finish_and_reopen(self):
         r = self.live()
-        self.assertIn("winner", self.error(
-            self.c.post(f"/api/rumbles/{r['id']}/finish")))
         n = self.numbers(r, 1)[0]
         self.ok(self.patch(r, 1, n, winner=True))
         out = self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))

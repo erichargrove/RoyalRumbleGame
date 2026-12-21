@@ -227,8 +227,6 @@ def check_rumble(r, what="rumble"):
                  f"{what}: winner does not match the winning wrestler")
     else:
         _require(winner is None, f"{what}: winner set but no wrestler won")
-    _require(r["status"] != "finished" or winners,
-             f"{what}: finished without a winner")
     if r["status"] == "setup":
         _require(all(w == new_wrestler(w["player"], w["number"])
                      for w in wrestlers),
@@ -482,8 +480,6 @@ class Game:
         def apply(data):
             r = self._find(data, rumble_id)
             self._in_status(r, "live", action="finish it")
-            if r["winner"] is None:
-                raise GameError("Tick the winner before finishing the Rumble.")
             r["status"] = "finished"
             return r
         return self._change(apply)
