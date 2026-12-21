@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from royalrumble import store
@@ -240,7 +241,7 @@ class DefaultLocationTest(unittest.TestCase):
     def test_env_override(self):
         with mock.patch.dict(os.environ, {"ROYALRUMBLE_DATA_FILE": "~/x.json"}):
             self.assertEqual(store.default_data_file(),
-                             os.path.expanduser("~/x.json"))
+                             str(Path("~/x.json").expanduser()))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux paths")
     def test_xdg(self):
