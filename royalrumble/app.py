@@ -11,6 +11,7 @@ sent from other web pages, as SaltyBet does.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import traceback
 from contextlib import asynccontextmanager
@@ -21,7 +22,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
-                               Response)
+                               Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
@@ -29,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 from . import __version__, export, scoring
 from . import game as rules
 from .game import Game, GameError
+from .presence import Presence
 from .store import (AlreadyRunningError, LockUnavailableError, StoreError,
                     default_data_file)
 
@@ -252,10 +254,13 @@ class Confirm(Body):
 # -------------------------------------------------------------------- app
 
 def create_app(session: Session | None = None, data_file=None,
-               allowed_hosts=LOCAL_HOSTS, on_quit=None) -> FastAPI:
+               allowed_hosts=LOCAL_HOSTS, on_quit=None,
+               presence: Presence | None = None) -> FastAPI:
     """Build the app. ``session`` defaults to a new Session on ``data_file``
     (None: the default location). ``on_quit`` is called when the page asks
-    the server to stop; without it the Quit button is not offered."""
+    the server to stop; without it the Quit button is not offered.
+    ``presence`` (from the launcher) stops the server once no page has been
+    open for a while; without it, closing the page leaves it running."""
     owns_session = session is None
     if session is None:
         session = Session(data_file=data_file)
@@ -384,8 +389,36 @@ def create_app(session: Session | None = None, data_file=None,
                 {"detail": "This copy can't be stopped from the page. Stop "
                            "it where it was started (Ctrl+C)."},
                 status_code=409)
+        if presence is not None:
+            presence.stop()  # open pages' streams end so the server can stop
         session.on_quit()
         return {"stopping": True}
+
+    @app.get("/api/presence")
+    async def page_presence(request: Request):
+        """Held open by each page: the server notices when the last page
+        closes (see ``presence``). Sends a comment line now and then; the
+        page ignores it."""
+        if presence is None:
+            return Response(status_code=204)  # the page then stops asking
+
+        async def stream():
+            presence.connect()
+            try:
+                yield ": open\n\n"
+                ticks = 0
+                while not presence.should_stop():
+                    await asyncio.sleep(0.5)
+                    if await request.is_disconnected():
+                        break
+                    ticks += 1
+                    if ticks % 30 == 0:  # every 15 s
+                        yield ": ping\n\n"
+            finally:
+                presence.disconnect()
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
 
     # --------------------------------------------------------- players
 
