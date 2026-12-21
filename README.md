@@ -10,7 +10,26 @@ web app (Python + FastAPI, plain JavaScript and CSS) and opens in your browser.
 
 ![The live screen](docs/screenshots/live.png)
 
-## Setup and running
+## Download and run (no Python needed)
+
+Download the file for your computer from the project's GitHub **Releases**
+page, unpack it and start the game. It opens in your browser; stop it with the
+**Quit** button at the top of the page.
+
+- **Windows** (`RoyalRumble-<version>-windows-x64.zip`): unzip, open the
+  `RoyalRumble` folder and double-click `RoyalRumble.exe`. The app isn't
+  code-signed, so Windows SmartScreen may say it "protected your PC": click
+  **More info**, then **Run anyway** (only needed the first time). Some
+  antivirus programs are suspicious of unsigned apps too.
+- **Linux** (`RoyalRumble-<version>-linux-x64.tar.gz`): unpack
+  (`tar xzf RoyalRumble-*.tar.gz`) and run `RoyalRumble/RoyalRumble`. It runs
+  on distributions at least as new as Ubuntu 22.04.
+
+Keep the whole unpacked folder together: the program needs the files next to
+it. The downloaded app uses the same data file as running from source (see
+[Data storage](#data-storage)), so history carries over between versions.
+
+## Setup and running (from source)
 
 Needs Python 3.11 or newer.
 
@@ -200,3 +219,33 @@ file:
 ```sh
 ROYALRUMBLE_DATA_FILE=/tmp/rumble-test.json .venv/bin/royalrumble
 ```
+
+## Building the app
+
+The downloads are built with [PyInstaller](https://pyinstaller.org), which
+can't build for another OS, so each one is built on its own OS:
+
+```sh
+.venv/bin/pip install -e ".[dev,package]"
+.venv/bin/python packaging/build.py
+```
+
+This builds `dist/RoyalRumble/`, runs `packaging/smoke_test.py` on the built
+program (it starts it without a console on a temporary data file, checks the
+page, static files, saving, a second launch, Quit and the lock), then packs it
+as `dist/RoyalRumble-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
+(Linux). `--no-test` skips the smoke test.
+
+GitHub Actions (`.github/workflows/build.yml`) runs the tests, then builds and
+smoke tests on Windows and Linux for pull requests that touch the app.
+Pushing a version tag also publishes both downloads and their SHA-256
+checksums as a GitHub Release:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+For a new version, bump `__version__` in `royalrumble/__init__.py` and
+`version` in `pyproject.toml` first: the release fails if either does not
+match the tag. Re-running a release job replaces its downloads. The builds are
+not code-signed (see the SmartScreen note above).
