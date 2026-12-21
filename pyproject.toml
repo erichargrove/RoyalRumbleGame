@@ -16,6 +16,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["httpx>=0.27"]
 
+[project.scripts]
+royalrumble = "royalrumble.__main__:main"
+
 [tool.setuptools.packages.find]
 include = ["royalrumble*"]
 
