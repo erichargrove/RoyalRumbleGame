@@ -6,8 +6,8 @@ enter, and taps counters as eliminations happen. The app does the scoring and
 keeps a history of every Rumble with all-time totals.
 
 The spec is [PLAN.md](PLAN.md). This is being built in steps; so far there is
-the core (scoring, data model, dealing and the data file). The web app comes
-in later steps.
+the core (scoring, data model, dealing and the data file) and the HTTP API.
+The screens and the one-command launcher come in later steps.
 
 ## Scoring
 
@@ -46,6 +46,36 @@ mistake never leaves a stale total. All of it lives in
 - Ticking winner also ticks final four; final four can't be unticked while
   winner is ticked. One winner per Rumble, at most four in the final four.
 - A Rumble can only be finished once it has a winner.
+
+## API
+
+A FastAPI app in [`royalrumble/app.py`](royalrumble/app.py); the routes only
+call the game, all rules stay in `game.py` and `scoring.py`. Every change
+replies with `{"state": ..., "saved": true|false, "rumble": ...}`;
+`saved: false` comes with `save_error` (the change is kept in memory and
+saved with the next one). Refused changes answer 400 (404 for an unknown
+Rumble or wrestler) with a `detail` message meant for the players.
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file |
+| `POST /api/players` | `{"names": [a, b]}`: set or rename the two players |
+| `POST /api/rumbles` | `{"event": "Royal Rumble 1997", "entrants": 30, "label": ""}`: create a Rumble and deal the numbers (`event` required, the others optional) |
+| `GET /api/rumbles/{id}` | One Rumble with its points |
+| `PATCH /api/rumbles/{id}` | `{"event"?, "label"?, "entrants"?}`: event and label any time, entrants only in setup (re-deals) |
+| `DELETE /api/rumbles/{id}` | Discard a Rumble that is still in setup |
+| `POST /api/rumbles/{id}/redeal` | Deal new numbers (setup only) |
+| `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (needs a winner) → live again |
+| `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
+| `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
+| `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
+| `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
+| `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
+| `POST /api/quit` | Stop the server (only when started by the launcher) |
+
+`player` is 0 or 1 (the order of `players`). The server only answers requests
+for `127.0.0.1` or `localhost` and refuses writes sent from other web pages
+(checked with the `Origin` and `Sec-Fetch-Site` headers); no page may frame it.
 
 ## Data storage
 

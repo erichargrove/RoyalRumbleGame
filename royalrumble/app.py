@@ -1,0 +1,426 @@
+"""FastAPI service over the game, plus the static web UI.
+
+All rules live in ``game`` and ``scoring``; the routes only translate HTTP
+to ``Game`` calls and the data to JSON. One ``Session`` holds the single
+``Game`` (and with it the data file lock) for as long as the server runs.
+
+The server is for this computer only: it listens on 127.0.0.1 (see
+``__main__``), refuses other Host names (DNS rebinding) and refuses writes
+sent from other web pages, as SaltyBet does.
+"""
+
+from __future__ import annotations
+
+import threading
+import traceback
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
+
+from . import __version__, scoring
+from . import game as rules
+from .game import Game, GameError
+from .store import (AlreadyRunningError, LockUnavailableError, StoreError,
+                    default_data_file)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+APP_ID = "royalrumble"
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+# No other page may show the app in a frame (so it can't be tricked into
+# clicks), and pages are never cached stale.
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class NotReadyError(Exception):
+    """The data file is not open (e.g. another copy holds the lock)."""
+
+
+# ------------------------------------------------------------------ views
+
+def rumble_view(r, players):
+    """A Rumble as the UI shows it: the stored data plus worked-out points."""
+    wrestlers = []
+    for w in r["wrestlers"]:
+        wrestlers.append({**w, "points": scoring.wrestler_breakdown(w)})
+    scores = scoring.rumble_scores(r)
+    return {**r, "wrestlers": wrestlers, "scores": scores,
+            "leader": scoring.leader(scores), "players": list(players)}
+
+
+class Session:
+    """Owns the one Game and what the UI must be told about opening it.
+
+    If another copy holds the data file lock, the server still starts so
+    the page can say so; ``open()`` tries again.
+    """
+
+    def __init__(self, data_file=None, factory=Game):
+        self.lock = threading.RLock()
+        self._data_file = data_file
+        self._factory = factory
+        self.game = None
+        self.lock_error = None
+        self.startup_error = None
+        # Set by the launcher: stops the server (the page's Quit button).
+        self.on_quit = None
+        self.open()
+
+    @property
+    def data_file(self):
+        if self.game is not None:
+            return self.game.data_file
+        return str(self._data_file or default_data_file())
+
+    def open(self):
+        """Open the data file. Returns True if the game is ready."""
+        with self.lock:
+            if self.game is not None:
+                return True
+            self.lock_error = self.startup_error = None
+            try:
+                self.game = self._factory(data_file=self._data_file)
+            except AlreadyRunningError as e:
+                self.lock_error = str(e)
+            except LockUnavailableError as e:
+                self.startup_error = str(e)
+            except Exception as e:  # noqa: BLE001 - shown in the UI
+                traceback.print_exc()
+                self.startup_error = f"{type(e).__name__}: {e}"
+            return self.game is not None
+
+    def close(self):
+        with self.lock:
+            if self.game is not None:
+                self.game.close()
+                self.game = None
+
+    def require_game(self):
+        if self.game is None:
+            raise NotReadyError(self.lock_error or self.startup_error
+                                or "The data file is not open.")
+        return self.game
+
+    def status(self):
+        g = self.game
+        store = g.store if g else None
+        return {
+            "ready": g is not None,
+            "data_file": self.data_file,
+            "lock_error": self.lock_error,
+            "startup_error": self.startup_error,
+            "load_failed": bool(store and store.load_failed),
+            "load_error": store.load_error if store else None,
+            "corrupt_backup": store.corrupt_backup if store else None,
+            "can_start_over": bool(store and store.can_start_over()),
+            "blocked": g.blocked() if g else None,
+            "last_save_error": store.last_save_error if store else None,
+            "can_quit": self.on_quit is not None,
+        }
+
+    def snapshot(self):
+        g = self.game
+        players, current, totals = [], None, None
+        if g is not None:
+            players = g.players
+            r = g.current()
+            current = rumble_view(r, players) if r else None
+            totals = scoring.all_time_totals(g.rumbles())
+        return {
+            "app": APP_ID,
+            "version": __version__,
+            "status": self.status(),
+            "players": players,
+            "current": current,
+            "totals": totals,
+            "limits": {
+                "min_entrants": rules.MIN_ENTRANTS,
+                "max_entrants": rules.MAX_ENTRANTS,
+                "default_entrants": rules.DEFAULT_ENTRANTS,
+                "max_player_name": rules.MAX_PLAYER_NAME,
+                "max_wrestler_name": rules.MAX_WRESTLER_NAME,
+                "max_label": rules.MAX_LABEL,
+                "max_event": rules.MAX_EVENT,
+                "final_four": rules.FINAL_FOUR_SIZE,
+            },
+            "points": {
+                "elimination": scoring.ELIMINATION_POINTS,
+                "opponent_bonus": scoring.OPPONENT_ELIMINATION_BONUS,
+                "final_four": scoring.FINAL_FOUR_POINTS,
+                "winner": scoring.WINNER_POINTS,
+                "non_roster": scoring.NON_ROSTER_POINTS,
+            },
+        }
+
+
+# --------------------------------------------------------------- requests
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Players(Body):
+    names: list[StrictStr]
+
+
+class NewRumble(Body):
+    event: StrictStr  # required, e.g. "Royal Rumble 1997"
+    entrants: StrictInt = rules.DEFAULT_ENTRANTS
+    label: StrictStr = ""
+
+
+class RumbleChange(Body):
+    event: StrictStr | None = None
+    entrants: StrictInt | None = None
+    label: StrictStr | None = None
+
+
+class WrestlerChange(Body):
+    name: StrictStr | None = None
+    non_roster: StrictBool | None = None
+    final_four: StrictBool | None = None
+    winner: StrictBool | None = None
+
+
+class Elimination(Body):
+    kind: Literal["plain", "opponent"]
+    delta: StrictInt  # +1 or -1; checked by the game
+
+
+class Confirm(Body):
+    confirm: StrictBool = False
+
+
+# -------------------------------------------------------------------- app
+
+def create_app(session: Session | None = None, data_file=None,
+               allowed_hosts=LOCAL_HOSTS, on_quit=None) -> FastAPI:
+    """Build the app. ``session`` defaults to a new Session on ``data_file``
+    (None: the default location). ``on_quit`` is called when the page asks
+    the server to stop; without it the Quit button is not offered."""
+    owns_session = session is None
+    if session is None:
+        session = Session(data_file=data_file)
+    if on_quit is not None:
+        session.on_quit = on_quit
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            if owns_session:
+                session.close()
+
+    app = FastAPI(title="Royal Rumble Game", version=__version__,
+                  lifespan=lifespan)
+    app.state.session = session
+    hosts = set(allowed_hosts)
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        response = await local_checks(request, call_next)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    async def local_checks(request: Request, call_next):
+        # Other host names are refused (DNS rebinding), and so are writes
+        # sent by other web pages: this server is only for this computer's
+        # browser, on this app's own page.
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+        if host.strip("[]") not in hosts:
+            return JSONResponse({"detail": "Unknown host."}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).netloc != request.headers.get("host"):
+                return JSONResponse({"detail": "Cross-site request refused."},
+                                    status_code=403)
+            if request.headers.get("sec-fetch-site") in ("cross-site",
+                                                         "same-site"):
+                return JSONResponse({"detail": "Cross-site request refused."},
+                                    status_code=403)
+        return await call_next(request)
+
+    def locked_snapshot():
+        with session.lock:
+            return session.snapshot()
+
+    # The handlers are async, so take the lock in a worker thread: a slow
+    # save holding it must not stall the event loop and every request.
+    @app.exception_handler(StoreError)
+    async def _refused(_request, exc: StoreError):
+        snap = await run_in_threadpool(locked_snapshot)
+        return JSONResponse({"detail": str(exc), "state": snap},
+                            status_code=getattr(exc, "status_code", 400))
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request, exc: RequestValidationError):
+        detail = "Invalid request: " + "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        return JSONResponse({"detail": detail}, status_code=400)
+
+    @app.exception_handler(NotReadyError)
+    async def _not_ready(_request, exc: NotReadyError):
+        snap = await run_in_threadpool(locked_snapshot)
+        return JSONResponse({"detail": str(exc), "state": snap},
+                            status_code=503)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_request, exc: Exception):
+        # Runs outside local_only, so the security headers are added here.
+        traceback.print_exception(type(exc), exc, exc.__traceback__)
+        return JSONResponse(
+            {"detail": f"Something went wrong: {type(exc).__name__}: {exc}. "
+                       "The details were printed in the terminal."},
+            status_code=500, headers=SECURITY_HEADERS)
+
+    def reply(saved=None, rumble=None):
+        out = {"state": session.snapshot(), "saved": saved}
+        if saved is False:
+            out["save_error"] = session.game.store.last_save_error
+        if rumble is not None:
+            out["rumble"] = rumble_view(rumble, session.game.players)
+        return out
+
+    def change(rumble_id, call):
+        """Run one Game change under the lock; reply with the new state
+        and the changed Rumble (if it still exists)."""
+        with session.lock:
+            g = session.require_game()
+            result, saved = call(g)
+            rid = result["id"] if rumble_id is None else rumble_id
+            r = next((r for r in g.rumbles() if r["id"] == rid), None)
+            return reply(saved, r)
+
+    # ---------------------------------------------------------- status
+
+    @app.get("/api/health")
+    def health():
+        return {"app": APP_ID, "version": __version__,
+                "data_file": session.data_file,
+                "ready": session.game is not None}
+
+    @app.get("/api/state")
+    def state():
+        with session.lock:
+            return session.snapshot()
+
+    @app.post("/api/session/retry")
+    def retry():
+        with session.lock:
+            session.open()
+            return reply()
+
+    @app.post("/api/session/start-over")
+    def start_over(body: Confirm):
+        with session.lock:
+            g = session.require_game()
+            if not body.confirm:
+                raise GameError("Confirm that you want to start over.")
+            return reply(g.start_over())
+
+    @app.post("/api/quit")
+    def quit_app():
+        if session.on_quit is None:
+            return JSONResponse(
+                {"detail": "This copy can't be stopped from the page. Stop "
+                           "it where it was started (Ctrl+C)."},
+                status_code=409)
+        session.on_quit()
+        return {"stopping": True}
+
+    # --------------------------------------------------------- players
+
+    @app.post("/api/players")
+    def set_players(body: Players):
+        with session.lock:
+            _names, saved = session.require_game().set_players(body.names)
+            return reply(saved)
+
+    # --------------------------------------------------------- rumbles
+
+    @app.post("/api/rumbles")
+    def create_rumble(body: NewRumble):
+        return change(None, lambda g: g.create_rumble(
+            body.event, body.entrants, body.label))
+
+    @app.get("/api/rumbles/{rumble_id}")
+    def get_rumble(rumble_id: int):
+        with session.lock:
+            g = session.require_game()
+            return rumble_view(g.rumble(rumble_id), g.players)
+
+    @app.patch("/api/rumbles/{rumble_id}")
+    def update_rumble(rumble_id: int, body: RumbleChange):
+        return change(rumble_id, lambda g: g.update_rumble(
+            rumble_id, entrants=body.entrants, label=body.label,
+            event=body.event))
+
+    @app.delete("/api/rumbles/{rumble_id}")
+    def discard_rumble(rumble_id: int):
+        return change(rumble_id, lambda g: g.discard_rumble(rumble_id))
+
+    @app.post("/api/rumbles/{rumble_id}/redeal")
+    def redeal(rumble_id: int):
+        return change(rumble_id, lambda g: g.redeal(rumble_id))
+
+    @app.post("/api/rumbles/{rumble_id}/start")
+    def start(rumble_id: int):
+        return change(rumble_id, lambda g: g.start(rumble_id))
+
+    @app.post("/api/rumbles/{rumble_id}/finish")
+    def finish(rumble_id: int):
+        return change(rumble_id, lambda g: g.finish(rumble_id))
+
+    @app.post("/api/rumbles/{rumble_id}/reopen")
+    def reopen(rumble_id: int):
+        return change(rumble_id, lambda g: g.reopen(rumble_id))
+
+    # ------------------------------------------------------- wrestlers
+
+    @app.patch("/api/rumbles/{rumble_id}/wrestlers/{player}/{number}")
+    def update_wrestler(rumble_id: int, player: int, number: int,
+                        body: WrestlerChange):
+        fields = body.model_dump(exclude_none=True)
+        return change(rumble_id, lambda g: g.update_wrestler(
+            rumble_id, player, number, **fields))
+
+    @app.post("/api/rumbles/{rumble_id}/wrestlers/{player}/{number}/eliminations")
+    def eliminate(rumble_id: int, player: int, number: int, body: Elimination):
+        return change(rumble_id, lambda g: g.eliminate(
+            rumble_id, player, number, body.kind, body.delta))
+
+    # --------------------------------------------------------- history
+
+    @app.get("/api/history")
+    def history():
+        with session.lock:
+            g = session.require_game()
+            return {**g.history(), "players": g.players}
+
+    # -------------------------------------------------------- frontend
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        page = STATIC_DIR / "index.html"
+        if not page.exists():
+            return PlainTextResponse("Royal Rumble Game: the web page is not "
+                                     "built yet; the API is under /api.")
+        return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    return app
