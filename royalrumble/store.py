@@ -70,7 +70,6 @@ def default_data_file():
     """Where the data lives, unless ROYALRUMBLE_DATA_FILE overrides it.
 
     - Windows: %APPDATA%\\RoyalRumbleGame\\royalrumble.json
-    - macOS:   ~/Library/Application Support/RoyalRumbleGame/royalrumble.json
     - others:  $XDG_DATA_HOME/royalrumble/royalrumble.json
                (default ~/.local/share/royalrumble/royalrumble.json)
     """
@@ -80,8 +79,6 @@ def default_data_file():
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
         directory = base / "RoyalRumbleGame"
-    elif sys.platform == "darwin":
-        directory = Path.home() / "Library" / "Application Support" / "RoyalRumbleGame"
     else:
         base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
         directory = Path(base) / "royalrumble"

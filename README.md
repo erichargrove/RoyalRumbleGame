@@ -52,7 +52,6 @@ Everything is in one JSON file:
 
 - Linux: `~/.local/share/royalrumble/royalrumble.json` (or under
   `$XDG_DATA_HOME`)
-- macOS: `~/Library/Application Support/RoyalRumbleGame/royalrumble.json`
 - Windows: `%APPDATA%\RoyalRumbleGame\royalrumble.json`
 
 Set `ROYALRUMBLE_DATA_FILE` to use another file. The file is handled the same
