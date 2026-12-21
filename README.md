@@ -41,7 +41,8 @@ mistake never leaves a stale total. All of it lives in
   read-only until it is reopened.
 - Eliminations go up and down one at a time. A counter never goes below zero,
   eliminations of the opponent's wrestlers are always counted in the
-  eliminations too, and no wrestler eliminates more than `entrants - 1`.
+  eliminations too, and no wrestler eliminates more than `entrants - 1`, or
+  more than the 5 wrestlers the other player owns.
 - Ticking winner also ticks final four; final four can't be unticked while
   winner is ticked. One winner per Rumble, at most four in the final four.
 - A Rumble can only be finished once it has a winner.
@@ -62,6 +63,9 @@ way as SaltyBet's:
 - A file that can't be read or fails validation is copied to
   `royalrumble.json.corrupt-<timestamp>` and nothing is saved until you choose
   to start over (only offered once that copy exists).
+- Starting over never touches the last good `royalrumble.json.bak`: it is
+  first copied to `royalrumble.json.bak.before-start-over-<timestamp>`, and
+  the first save afterwards does not refresh it.
 - A symlinked data file is written through, keeping the link; an existing
   file keeps its permissions.
 - `royalrumble.json.lock` makes sure only one copy of the app uses the file.

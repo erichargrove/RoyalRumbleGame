@@ -183,6 +183,46 @@ class CorruptFileTest(TempDirTest):
         with self.assertRaises(StoreError):
             s.start_over()
 
+    def test_start_over_keeps_previous_good_bak(self):
+        # A good save, then another: .bak holds the earlier good data.
+        s = self.open()
+        s.data = {"n": 1}
+        self.assertTrue(s.save())
+        s.data = {"n": 2}
+        self.assertTrue(s.save())
+        s.close()
+        bak = self.path + ".bak"
+        with open(bak, encoding="utf-8") as f:
+            good = f.read()
+        s = self.check_corrupt("{oops")
+        s.start_over()
+        self.assertTrue(os.path.exists(s.bak_backup))
+        with open(s.bak_backup, encoding="utf-8") as f:
+            self.assertEqual(f.read(), good)
+        # The first save after Start over leaves .bak alone...
+        self.assertTrue(s.save())
+        with open(bak, encoding="utf-8") as f:
+            self.assertEqual(f.read(), good)
+        # ...later saves back up the new data as usual, and the copy
+        # kept aside still holds the old good data.
+        s.data = {"n": 5}
+        self.assertTrue(s.save())
+        self.assertEqual(json.loads(open(bak, encoding="utf-8").read()),
+                         {"n": 0})
+        with open(s.bak_backup, encoding="utf-8") as f:
+            self.assertEqual(f.read(), good)
+
+    def test_start_over_refused_if_bak_cannot_be_kept(self):
+        with open(self.path + ".bak", "w", encoding="utf-8") as f:
+            f.write('{"n": 3}')
+        s = self.check_corrupt("{oops")
+        with mock.patch.object(store.shutil, "copy2",
+                               side_effect=OSError("no space")):
+            with self.assertRaises(StoreError):
+                s.start_over()
+        self.assertTrue(s.load_failed)
+        self.assertFalse(s.save())
+
     def test_start_over_refused_when_loaded_fine(self):
         s = self.open()
         with self.assertRaises(StoreError):

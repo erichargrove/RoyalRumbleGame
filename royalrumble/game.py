@@ -182,6 +182,9 @@ def _check_wrestler(w, entrants, what):
     for key in ("eliminations", "opponent_eliminations"):
         _require(_is_int(w[key]) and 0 <= w[key] <= entrants - 1,
                  f"{what}: {key} must be from 0 to {entrants - 1}")
+    _require(w["opponent_eliminations"] <= NUMBERS_PER_PLAYER,
+             f"{what}: opponent_eliminations must be at most "
+             f"{NUMBERS_PER_PLAYER}")
     _require(w["opponent_eliminations"] <= w["eliminations"],
              f"{what}: opponent_eliminations is more than eliminations")
     _require(not w["winner"] or w["final_four"],
@@ -557,8 +560,9 @@ class Game:
         ``kind`` "plain" is an elimination of anyone (1 point); "opponent"
         is an elimination of the other player's wrestler, which counts as
         an elimination too (2 points). Counts never go below zero, the
-        opponent count never exceeds the elimination count, and nobody can
-        eliminate more than ``entrants - 1`` wrestlers.
+        opponent count never exceeds the elimination count or the
+        ``NUMBERS_PER_PLAYER`` wrestlers the other player owns, and nobody
+        can eliminate more than ``entrants - 1`` wrestlers.
         """
         if kind not in ELIMINATION_KINDS:
             raise GameError('kind must be "plain" or "opponent".')
@@ -584,6 +588,10 @@ class Game:
                     raise GameError(
                         "All remaining eliminations are of the opponent's "
                         "wrestlers. Use the minus on that counter instead.")
+            if opp > NUMBERS_PER_PLAYER:
+                raise GameError(
+                    f"The other player only has {NUMBERS_PER_PLAYER} "
+                    "wrestlers, so nobody can eliminate more of them.")
             if elims > r["entrants"] - 1:
                 raise GameError(f"A wrestler can't eliminate more than "
                                 f"{r['entrants'] - 1} others.")

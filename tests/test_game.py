@@ -407,6 +407,17 @@ class WrestlerTest(GameTest):
         with self.assertRaises(GameError):
             self.g.eliminate(self.id, 0, self.a, "opponent", 1)
 
+    def test_opponent_elimination_cap(self):
+        # The other player owns only NUMBERS_PER_PLAYER wrestlers.
+        for _ in range(G.NUMBERS_PER_PLAYER):
+            self.g.eliminate(self.id, 0, self.a, "opponent", 1)
+        with self.assertRaises(GameError):
+            self.g.eliminate(self.id, 0, self.a, "opponent", 1)
+        self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        w = self.w(0, self.a)
+        self.assertEqual((w["eliminations"], w["opponent_eliminations"]),
+                         (G.NUMBERS_PER_PLAYER + 1, G.NUMBERS_PER_PLAYER))
+
     def test_bad_elimination_args(self):
         for kind, delta in (("other", 1), ("plain", 2), ("plain", 0),
                             ("plain", True), ("plain", 1.0)):
@@ -502,6 +513,7 @@ class ValidationTest(unittest.TestCase):
             lambda d: w0(d).update(eliminations=-1),
             lambda d: w0(d).update(eliminations=1.5),
             lambda d: w0(d).update(opponent_eliminations=1),
+            lambda d: w0(d).update(eliminations=6, opponent_eliminations=6),
             lambda d: w0(d).update(winner=True, final_four=True),  # no r.winner
             lambda d: w0(d).update(winner=True),
             lambda d: w0(d).update(final_four=1),

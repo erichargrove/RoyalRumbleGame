@@ -125,11 +125,12 @@ def temp_name_pattern(real_path):
     return re.compile(re.escape(real_path.name) + r"\.[A-Za-z0-9_]+\.tmp")
 
 
-def write_json_atomic(path, data):
+def write_json_atomic(path, data, backup=True):
     """Write ``data`` as JSON to ``path`` atomically, or raise.
 
-    Keeps the previous file as ``<path>.bak`` (best effort). If ``path`` is
-    a symlink, the file it points to is replaced and the link kept.
+    Keeps the previous file as ``<path>.bak`` (best effort) unless
+    ``backup`` is False. If ``path`` is a symlink, the file it points to is
+    replaced and the link kept.
     """
     real = Path(os.path.realpath(path))
     tmp_path = None
@@ -144,10 +145,11 @@ def write_json_atomic(path, data):
         if real.exists():
             # Keep the file's permissions (mkstemp makes it 0600).
             shutil.copymode(real, tmp_path)
-            try:
-                shutil.copy2(real, real.with_name(real.name + ".bak"))
-            except OSError:
-                pass  # The backup is best effort; the save still is atomic.
+            if backup:
+                try:
+                    shutil.copy2(real, real.with_name(real.name + ".bak"))
+                except OSError:
+                    pass  # Best effort; the save still is atomic.
         else:
             os.chmod(tmp_path, 0o666 & ~current_umask())
         os.replace(tmp_path, real)
@@ -161,16 +163,16 @@ def write_json_atomic(path, data):
         raise
 
 
-def backup_corrupt(path):
-    """Copy an unloadable file to ``<path>.corrupt-<timestamp>``.
+def backup_corrupt(path, kind="corrupt"):
+    """Copy an unloadable file to ``<path>.<kind>-<timestamp>``.
 
     Returns the copy's path, or None if it could not be made.
     """
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = f"{path}.corrupt-{stamp}"
+    backup = f"{path}.{kind}-{stamp}"
     n = 1
     while os.path.exists(backup):
-        backup = f"{path}.corrupt-{stamp}-{n}"
+        backup = f"{path}.{kind}-{stamp}-{n}"
         n += 1
     try:
         shutil.copy2(path, backup)
@@ -263,6 +265,8 @@ class JsonStore:
         self.load_failed = False
         self.load_error = None
         self.corrupt_backup = None
+        self.bak_backup = None  # Copy of .bak kept aside by start_over.
+        self.keep_bak = False   # Don't refresh .bak on the next save.
         self.last_save_error = None
         try:
             if lock:
@@ -351,12 +355,15 @@ class JsonStore:
                 "loaded. Start over first, or fix the file and restart.")
             return False
         try:
-            write_json_atomic(self.path, self.data)
+            write_json_atomic(self.path, self.data,
+                              backup=not self.keep_bak)
         except Exception as e:  # noqa: BLE001 - reported to the user
             self.last_save_error = f"Could not save to {self.path}: {e}"
             say(self.last_save_error)
             return False
         self.last_save_error = None
+        # The file now holds data we wrote, so it is fine to back it up.
+        self.keep_bak = False
         return True
 
     def can_start_over(self):
@@ -374,6 +381,18 @@ class JsonStore:
                 "starting over is not allowed: it would destroy the only "
                 "copy. Close the app, copy the data file somewhere safe (or "
                 "fix it), move it out of the way, then restart.")
+        # The .bak is often the last good copy. The next save must not
+        # copy the unloadable file over it, and saves after that would
+        # replace it with the new data, so keep a copy of it aside too.
+        bak = self.path + ".bak"
+        if os.path.exists(bak):
+            self.bak_backup = backup_corrupt(bak, kind="before-start-over")
+            if self.bak_backup is None:
+                raise StoreError(
+                    f"Could not copy {bak}, which may be the last good copy "
+                    "of your data, so starting over is not allowed. Copy it "
+                    "somewhere safe, then try again.")
         self.data = self._empty()
         self.load_failed = False
         self.load_error = None
+        self.keep_bak = True
