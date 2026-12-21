@@ -118,6 +118,7 @@ input:disabled { opacity: .5; }
 .detail { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
 .confirm-text { color: var(--warn); font-weight: 600; }
 .confirm-inline { display: flex; align-items: center; gap: 8px; }
+.finish-confirm { flex-wrap: wrap; justify-content: flex-end; max-width: 420px; text-align: right; }
 
 .flash { position: fixed; left: 0; right: 0; bottom: 18px; z-index: 5; pointer-events: none; padding: 0 16px; }
 .flash-msg {
