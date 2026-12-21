@@ -848,6 +848,18 @@ function renderHistoryDetail() {
   ];
 }
 
+// ----------------------------------------------------------------- presence
+
+// While this page is open it holds one connection to the server, which
+// stops by itself a minute after the last page closes. A page left in a
+// background tab keeps its connection, and the browser reconnects after a
+// reload or a short network hiccup well within that minute.
+let presence = null;
+function startPresence() {
+  if (typeof EventSource === "undefined") return;
+  presence = new EventSource("/api/presence");
+}
+
 // --------------------------------------------------------------------- quit
 
 async function quit() {
@@ -875,6 +887,7 @@ async function quit() {
     return;
   }
   ui.stopped = true;
+  if (presence) presence.close();
   document.getElementById("banners").replaceChildren();
   document.getElementById("tabs").hidden = true;
   document.getElementById("quit").hidden = true;
@@ -910,6 +923,7 @@ async function boot() {
       }
     }
   });
+  startPresence();
   try {
     setState(await api("GET", "/api/state"));
   } catch (e) {

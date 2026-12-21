@@ -4,6 +4,7 @@ Every test uses a data file in a fresh temporary directory (through
 ROYALRUMBLE_DATA_FILE), never the real one.
 """
 
+import http.client
 import io
 import json
 import os
@@ -19,6 +20,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from royalrumble import presence
 from royalrumble.game import Game
 
 try:
@@ -89,6 +91,61 @@ class LauncherTest(unittest.TestCase):
         # The lock is free and the data was saved.
         with Game(self.path) as g:
             self.assertEqual(g.players, ["Eric", "Sam"])
+
+    def open_page(self, url):
+        """Hold the page's presence stream open, like an open tab."""
+        host, port = url.split("//")[1].strip("/").split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("GET", "/api/presence")
+        r = conn.getresponse()
+        self.assertEqual(r.status, 200)
+        self.assertTrue(r.getheader("content-type").startswith("text/event-stream"))
+        r.fp.readline()  # the first line: the server counted this page
+        return conn
+
+    def close_page(self, conn):
+        conn.sock.close()  # the tab is gone: the connection drops
+        conn.close()
+
+    def test_stops_after_the_last_page_closes(self):
+        with mock.patch.object(presence, "IDLE_SHUTDOWN_SECONDS", 1):
+            url, t, result, lines = self.start_server()
+            page = self.open_page(url)
+            t.join(2.5)
+            self.assertTrue(t.is_alive(), "stopped with a page open")
+            self.close_page(page)
+            t.join(10)
+        self.assertFalse(t.is_alive(), "did not stop after the page closed")
+        self.assertEqual(result, [0])
+        self.assertIn("No page open for 1 seconds: stopping.", lines)
+        self.assertIn("Royal Rumble Game stopped.", lines)
+
+    def test_reload_keeps_it_running(self):
+        with mock.patch.object(presence, "IDLE_SHUTDOWN_SECONDS", 1):
+            url, t, result, lines = self.start_server()
+            self.close_page(self.open_page(url))
+            page = self.open_page(url)  # the reloaded page, well within 1 s
+            t.join(2.5)
+            self.assertTrue(t.is_alive(), "a reload stopped the server")
+            self.quit(url, t, result)
+            page.close()
+
+    def test_no_page_yet_keeps_it_running(self):
+        # Started with --no-browser and the page not opened yet.
+        with mock.patch.object(presence, "IDLE_SHUTDOWN_SECONDS", 0.5):
+            url, t, result, lines = self.start_server()
+            t.join(2)
+            self.assertTrue(t.is_alive())
+            self.quit(url, t, result)
+
+    def test_quit_with_a_page_open_stops_quickly(self):
+        url, t, result, lines = self.start_server()
+        page = self.open_page(url)
+        started = time.monotonic()
+        self.quit(url, t, result)
+        # The page's stream ends at once, not after the shutdown backstop.
+        self.assertLess(time.monotonic() - started, 4)
+        page.close()
 
     def test_second_launch_opens_the_running_copy(self):
         url, t, result, _ = self.start_server()

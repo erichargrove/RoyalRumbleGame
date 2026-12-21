@@ -14,7 +14,8 @@ web app (Python + FastAPI, plain JavaScript and CSS) and opens in your browser.
 
 Download the file for your computer from the project's GitHub **Releases**
 page, unpack it and start the game. It opens in your browser; stop it with the
-**Quit** button at the top of the page.
+**Quit** button at the top of the page, or just close the tab: it stops by
+itself a minute later.
 
 - **Windows** (`RoyalRumble-<version>-windows-x64.zip`): unzip, open the
   `RoyalRumble` folder and double-click `RoyalRumble.exe`. The app isn't
@@ -43,6 +44,13 @@ python3 -m venv .venv
 `127.0.0.1` (port 8766, next to SaltyBet's 8765) and opens the game in your
 default browser. Stop it with the **Quit** button at the top of the page (it
 asks first) or Ctrl+C in the terminal. Everything is saved as you go.
+
+Closing the page works too: the app stops by itself one minute after the last
+open tab or window of it is closed. Each open page holds a connection to the
+app, so a tab left open in the background keeps it running, and reloading the
+page or opening a second tab within the minute cancels the countdown. Nothing
+happens before the page has opened once, so with `--no-browser` it waits for
+you however long it takes.
 
 Options:
 
@@ -175,6 +183,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
+| `GET /api/presence` | Held open by each page (event stream); the server stops a minute after the last one closes. `204` when not started by the launcher |
 
 `player` is 0 or 1 (the order of `players`). The server only answers requests
 for `127.0.0.1` or `localhost` and refuses writes sent from other web pages

@@ -8,7 +8,8 @@ Options:
 
 Set ROYALRUMBLE_DATA_FILE to use a different data file.
 
-Stop it with the page's Quit button or Ctrl+C. Starting it again while it
+Stop it with the page's Quit button or Ctrl+C; it also stops by itself a
+minute after the last open page is closed. Starting it again while it
 runs just opens the running copy in the browser. When there is no console
 (for example started from a desktop shortcut with pythonw), output goes to
 ``royalrumble.log`` next to the data file; it is trimmed when it gets over
@@ -30,7 +31,9 @@ from pathlib import Path
 
 import uvicorn
 
+from . import presence as presence_mod
 from .app import APP_ID, Session, create_app
+from .presence import Presence
 from .store import default_data_file
 
 HOST = "127.0.0.1"
@@ -202,8 +205,16 @@ def main(argv=None) -> int:
     def quit_server():
         server.should_exit = True
 
-    config = uvicorn.Config(create_app(session=session, on_quit=quit_server),
-                            log_level="warning")
+    # Stops the server a minute after the last open page closes; open
+    # pages' streams also end when it stops some other way (Ctrl+C).
+    presence = Presence(presence_mod.IDLE_SHUTDOWN_SECONDS, quit_server,
+                        is_stopping=lambda: server.should_exit)
+    config = uvicorn.Config(create_app(session=session, on_quit=quit_server,
+                                       presence=presence),
+                            log_level="warning",
+                            # A backstop: don't wait forever for a page's
+                            # stream to end when stopping.
+                            timeout_graceful_shutdown=5)
     server = uvicorn.Server(config)
 
     # Note where this copy listens once it holds the data file, now or

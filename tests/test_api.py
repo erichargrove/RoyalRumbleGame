@@ -630,6 +630,12 @@ class SessionTest(ApiTest):
         c = self.client()
         self.error(c.post("/api/quit"), 409)
 
+    def test_presence_without_launcher(self):
+        # Only the launcher stops the server when the page closes; here the
+        # page is told there is nothing to hold open.
+        c = self.client()
+        self.assertEqual(c.get("/api/presence").status_code, 204)
+
     def test_quit_calls_launcher(self):
         called = []
         session = Session(data_file=self.path)
