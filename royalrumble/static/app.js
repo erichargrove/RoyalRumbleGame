@@ -417,7 +417,7 @@ function renderHome() {
             h("input", { type: "number", class: "entrants", min: lim.min_entrants, max: lim.max_entrants, step: 1,
               value: nr.entrants, "data-key": "new-entrants", "aria-label": "Number of entrants",
               oninput: (e) => { nr.entrants = e.target.value; render(); } }),
-            [20, 30, 40].map((n) => h("button", {
+            [20, 30, 40, 50].map((n) => h("button", {
               type: "button", class: `chip${Number(nr.entrants) === n ? " on" : ""}`,
               onclick: () => { nr.entrants = String(n); render(); } }, String(n)))),
           h("small", { class: "muted" }, `Any whole number from ${lim.min_entrants} to ${lim.max_entrants}.`)),
