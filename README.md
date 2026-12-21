@@ -217,7 +217,7 @@ way as SaltyBet's:
 
 `royalrumble/data/history.json` holds past Rumbles that ship with every
 release, in the same format as the data file. Each start adds the ones your
-data file doesn't have yet; nothing already there is changed, and a Rumble
+data file doesn't have yet (for those it has, only the date is corrected). A Rumble
 is recognised by its dealt numbers, so it is never added twice. If your data
 file has other player names than the bundled ones, nothing is added.
 

@@ -52,6 +52,19 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(len(g.rumbles()), self.count)
         self.assertEqual(g.rumble(1)["event"], "Renamed")
 
+    def test_wrong_date_is_corrected(self):
+        # 0.1.3 shipped the 1990 Rumble dated a day late.
+        with history.open_game(self.path) as g:
+            g.update_rumble(1, event="Renamed")
+            g.data["rumbles"][0]["created"] = "2026-12-21T17:00:00Z"
+            g.store.save()
+        self.open()
+        with open(self.path, encoding="utf-8") as f:
+            rumbles = json.load(f)["rumbles"]
+        self.assertEqual(len(rumbles), self.count)
+        self.assertEqual(rumbles[0]["created"], "2026-12-20T17:00:00Z")
+        self.assertEqual(rumbles[0]["event"], "Renamed")
+
     def test_existing_players_keep_their_rumbles(self):
         self.prepare(["eric", "Adam"], "Royal Rumble 1991")
         g = self.open()
