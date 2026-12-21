@@ -257,7 +257,7 @@ function render() {
   else view = renderLive(S.current);
   app.dataset.view = !st.ready ? "blocked" : !S.players.length ? "first-run"
     : ui.tab === "history" ? "history" : S.current ? S.current.status : "home";
-  app.replaceChildren(...[view].flat());
+  app.replaceChildren(...[view].flat().filter(Boolean));  // null would show as text
 
   if (key) {
     const el = app.querySelector(`[data-key="${CSS.escape(key)}"]`);
