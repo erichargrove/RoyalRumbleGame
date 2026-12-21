@@ -3,7 +3,7 @@
     python packaging/smoke_test.py <executable>
 
 Runs the real built program (not Python) on a temporary data file and
-checks that it serves the page and its static files, saves the players and
+checks that it serves the page and its static files, has the bundled Rumbles, saves the players and
 a Rumble, opens the running copy on a second launch, stops with the Quit
 button's request and releases the data file lock. Exits non-zero on failure.
 
@@ -125,6 +125,10 @@ def main(argv):
             status, _ = request(base + "static/" + name)
             assert status == 200, name
         print("ok: page and static files are bundled")
+
+        events = [r["event"] for r in api(base + "api/history")["rumbles"]]
+        assert "Royal Rumble 1990" in events, f"bundled Rumbles: {events}"
+        print("ok: a new install has the bundled Rumbles")
 
         state = api(base + "api/state")
         assert state["status"]["can_quit"], "Quit button not offered"

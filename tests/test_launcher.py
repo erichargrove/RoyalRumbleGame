@@ -206,7 +206,7 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("Royal Rumble Game stopped.", lines)
         self.assertFalse(os.path.exists(self.path + ".url"))
         with Game(self.path) as g:  # the lock was released
-            self.assertEqual(g.players, [])
+            self.assertEqual(g.players, ["Eric", "Adam"])  # bundled
 
     def test_invalid_port_refused(self):
         for port in ("70000", "65536", "-1", "abc", "1.5"):

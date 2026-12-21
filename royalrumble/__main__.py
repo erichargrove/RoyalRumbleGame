@@ -33,6 +33,7 @@ import uvicorn
 
 from . import presence as presence_mod
 from .app import APP_ID, Session, create_app
+from .history import open_game
 from .presence import Presence
 from .store import default_data_file
 
@@ -180,7 +181,7 @@ def main(argv=None) -> int:
                         help="do not open the default browser")
     args = parser.parse_args(argv)
 
-    session = Session()
+    session = Session(factory=open_game)
     print(f"Data file: {session.data_file}")
     if session.lock_error:
         # Most likely this app is already running: just show it.
