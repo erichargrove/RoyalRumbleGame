@@ -746,6 +746,7 @@ function resultCard(r) {
   return h("section", { class: "card result", role: "status" },
     h("div", { class: "result-trophy", "aria-hidden": "true" }, "🏆"),
     h("div", { class: "result-text" },
+      h("div", { class: "result-event" }, r.label ? `${r.event} · ${r.label}` : r.event),
       h("h2", { class: "result-title" }, headline),
       w ? h("p", {}, `#${w.number}${w.name ? ` ${w.name}` : ""} won the Rumble for ${r.players[w.player]}.`) : null,
       h("p", { class: "muted" }, "Saved to History. Reopen it below if something needs fixing.")),

@@ -10,7 +10,7 @@ import io
 from . import __version__, scoring
 
 CSV_COLUMNS = [
-    "rumble_id", "date", "label", "entrants", "player", "number", "wrestler",
+    "rumble_id", "event", "label", "date", "entrants", "player", "number", "wrestler",
     "non_roster", "eliminations", "opponent_eliminations", "final_four",
     "winner", "points", "player_total", "rumble_won_by",
 ]
@@ -34,7 +34,8 @@ def finished(data):
 
 
 def to_json(data):
-    """Players, every finished Rumble with its scores, and the totals."""
+    """Players, every finished Rumble with its scores, the per-event
+    totals and the all-time totals."""
     players = data["players"]
     rumbles = []
     for r in finished(data):
@@ -49,6 +50,7 @@ def to_json(data):
         })
     return {"app": "royalrumble", "version": __version__,
             "players": list(players), "rumbles": rumbles,
+            "events": scoring.event_totals(data["rumbles"]),
             "totals": scoring.all_time_totals(data["rumbles"])}
 
 
@@ -64,7 +66,8 @@ def to_csv(data):
         won_by = "tie" if lead is None else players[lead]
         for w in r["wrestlers"]:
             writer.writerow([_cell(v) for v in (
-                r["id"], r["created"][:10], r["label"], r["entrants"],
+                r["id"], r["event"], r["label"], r["created"][:10],
+                r["entrants"],
                 players[w["player"]], w["number"], w["name"], w["non_roster"],
                 w["eliminations"], w["opponent_eliminations"],
                 w["final_four"], w["winner"], scoring.wrestler_points(w),

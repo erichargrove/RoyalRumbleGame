@@ -33,7 +33,7 @@ class ExportTest(unittest.TestCase):
         self.g = Game(self.path, rng=random.Random(3))
         self.addCleanup(self.g.close)
         self.g.set_players(["Eric", "Sam"])
-        r, _ = self.g.create_rumble(30, "Men's")
+        r, _ = self.g.create_rumble("=Royal Rumble 1997", 30, "Men's")
         self.id = r["id"]
         self.g.start(self.id)
         self.a = [w["number"] for w in r["wrestlers"] if w["player"] == 0][0]
@@ -63,6 +63,7 @@ class ExportTest(unittest.TestCase):
         a = next(r for r in rows if r["number"] == str(self.a))
         self.assertEqual(a["player"], "Eric")
         self.assertEqual(a["label"], "Men's")
+        self.assertEqual(a["event"], "'=Royal Rumble 1997")
         self.assertEqual(a["wrestler"], "'=HYPERLINK(1)")  # no formulas
         self.assertEqual((a["eliminations"], a["opponent_eliminations"]),
                          ("1", "1"))
@@ -82,6 +83,8 @@ class ExportTest(unittest.TestCase):
         r = out["rumbles"][0]
         self.assertEqual(r["scores"], [17, 2])
         self.assertEqual(r["won_by"], "Eric")
+        self.assertEqual(r["event"], "=Royal Rumble 1997")
+        self.assertEqual(out["events"][0]["points"], [17, 2])
         self.assertEqual(out["totals"]["players"][0]["games_won"], 1)
         # The game's data is not changed by exporting.
         self.assertNotIn("points", self.g.data["rumbles"][0]["wrestlers"][0])
