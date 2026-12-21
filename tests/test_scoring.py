@@ -12,8 +12,10 @@ def w(player, number, **kw):
     return out
 
 
-def rumble(wrestlers, status="finished", winner=None):
-    return {"id": 1, "label": "", "created": "", "entrants": 30,
+def rumble(wrestlers, status="finished", winner=None, event="RR 1997",
+           rid=1):
+    return {"id": rid, "event": event, "label": "", "created": "",
+            "entrants": 30,
             "status": status, "winner": winner, "wrestlers": wrestlers}
 
 
@@ -97,6 +99,26 @@ class AllTimeTotalsTest(unittest.TestCase):
         self.assertEqual(p1["total_points"], 16)
         self.assertEqual(p0["average"], 15.0)
         self.assertEqual(p1["average"], 8.0)
+
+
+class EventTotalsTest(unittest.TestCase):
+
+    def test_grouped_by_event_newest_first(self):
+        men = rumble([w(0, 1, eliminations=4), w(1, 2, eliminations=1)],
+                     rid=1)
+        women = rumble([w(0, 1, eliminations=1), w(1, 2, eliminations=3)],
+                       event="rr 1997", rid=2)
+        tie = rumble([w(0, 1, eliminations=2), w(1, 2, eliminations=2)],
+                     event="RR 1998", rid=3)
+        live = rumble([w(0, 1, eliminations=9)], status="live",
+                      event="RR 1998", rid=4)
+        out = scoring.event_totals([men, women, tie, live])
+        self.assertEqual(out, [
+            {"event": "RR 1998", "rumbles": [3], "points": [2, 2],
+             "won": [0, 0], "ties": 1},
+            {"event": "rr 1997", "rumbles": [2, 1], "points": [5, 4],
+             "won": [1, 1], "ties": 0},
+        ])
 
 
 if __name__ == "__main__":

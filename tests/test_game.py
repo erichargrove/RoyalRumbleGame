@@ -14,6 +14,8 @@ import unittest
 from royalrumble import game as G
 from royalrumble.game import Game, GameError, NotFoundError
 
+EVENT = "Royal Rumble 1997"
+
 
 class DealTest(unittest.TestCase):
 
@@ -67,7 +69,7 @@ class GameTest(unittest.TestCase):
 
     def live(self, entrants=30, label=""):
         self.g.set_players(["Eric", "Friend"])
-        r, saved = self.g.create_rumble(entrants, label)
+        r, saved = self.g.create_rumble(EVENT, entrants, label)
         self.assertTrue(saved)
         self.g.start(r["id"])
         return self.g.rumble(r["id"])
@@ -102,7 +104,7 @@ class PlayersTest(GameTest):
 
     def test_rumble_needs_players(self):
         with self.assertRaises(GameError):
-            self.g.create_rumble()
+            self.g.create_rumble(EVENT)
 
 
 class LifecycleTest(GameTest):
@@ -112,7 +114,7 @@ class LifecycleTest(GameTest):
         self.g.set_players(["Eric", "Friend"])
 
     def test_create_deals_numbers(self):
-        r, _ = self.g.create_rumble(20, "Women's")
+        r, _ = self.g.create_rumble(EVENT, 20, "Women's")
         self.assertEqual(r["status"], "setup")
         self.assertEqual(r["entrants"], 20)
         self.assertEqual(r["label"], "Women's")
@@ -123,23 +125,23 @@ class LifecycleTest(GameTest):
         self.assertEqual(self.disk()["rumbles"][0], r)
 
     def test_default_entrants_is_30(self):
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         self.assertEqual(r["entrants"], 30)
 
     def test_bad_create(self):
         for entrants, label in ((9, ""), (61, ""), ("30", ""), (30, "x" * 41),
                                 (30, "a\x00b"), (30, None)):
             with self.assertRaises(GameError):
-                self.g.create_rumble(entrants, label)
+                self.g.create_rumble(EVENT, entrants, label)
         self.assertEqual(self.g.rumbles(), [])
 
     def test_only_one_unfinished(self):
-        self.g.create_rumble()
+        self.g.create_rumble(EVENT)
         with self.assertRaises(GameError):
-            self.g.create_rumble()
+            self.g.create_rumble(EVENT)
 
     def test_redeal_only_in_setup(self):
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         before = self.numbers(r, 0) + self.numbers(r, 1)
         r2, _ = self.g.redeal(r["id"])
         self.assertNotEqual(before, self.numbers(r2, 0) + self.numbers(r2, 1))
@@ -148,7 +150,7 @@ class LifecycleTest(GameTest):
             self.g.redeal(r["id"])
 
     def test_change_entrants_only_in_setup(self):
-        r, _ = self.g.create_rumble(30)
+        r, _ = self.g.create_rumble(EVENT, 30)
         r, _ = self.g.update_rumble(r["id"], entrants=10)
         self.assertEqual(r["entrants"], 10)
         self.assertTrue(all(w["number"] <= 10 for w in r["wrestlers"]))
@@ -160,17 +162,38 @@ class LifecycleTest(GameTest):
         # Same count as now is not a change.
         self.g.update_rumble(r["id"], entrants=10)
 
-    def test_label_until_finished(self):
+    def test_event_and_label_editable_any_time(self):
         r = self.live_rumble()
         self.g.update_rumble(r["id"], label=" Men's ")
         self.assertEqual(self.g.rumble(r["id"])["label"], "Men's")
         self.win(r)
         self.g.finish(r["id"])
-        with self.assertRaises(GameError):
-            self.g.update_rumble(r["id"], label="x")
+        # Even when finished: they don't change any score.
+        self.g.update_rumble(r["id"], label="", event=" Royal Rumble 1998 ")
+        self.assertEqual(self.g.rumble(r["id"])["label"], "")
+        self.assertEqual(self.reload().rumble(r["id"])["event"],
+                         "Royal Rumble 1998")
+
+    def test_event_is_required_and_cleaned(self):
+        r, _ = self.g.create_rumble("  Royal Rumble 1997 ", 30, "Men's")
+        self.assertEqual(r["event"], "Royal Rumble 1997")
+        self.assertEqual(self.disk()["rumbles"][0]["event"], "Royal Rumble 1997")
+        decomposed = "Re\u0301union"  # e + combining accent
+        self.g.update_rumble(r["id"], event=decomposed)
+        self.assertEqual(self.g.rumble(r["id"])["event"], "R\u00e9union")
+        for bad in ("", "   ", 1997, "x" * 61, "Rumble\n97",
+                    "Rumble\u200b97", "\ud800"):
+            with self.assertRaises(GameError, msg=repr(bad)):
+                self.g.update_rumble(r["id"], event=bad)
+        self.g.discard_rumble(r["id"])
+        for bad in ("", "  ", None, 1997, "x" * 61, "a\x00b"):
+            with self.assertRaises(GameError, msg=repr(bad)):
+                self.g.create_rumble(bad)
+        self.assertEqual(self.g.rumbles(), [])
+        self.g.create_rumble("x" * 60)  # the cap itself is fine
 
     def test_discard_only_in_setup(self):
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         self.g.discard_rumble(r["id"])
         self.assertEqual(self.g.rumbles(), [])
         r = self.live_rumble()
@@ -183,7 +206,7 @@ class LifecycleTest(GameTest):
             self.g.start(r["id"])
 
     def test_finish_needs_winner_and_live(self):
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         with self.assertRaises(GameError):
             self.g.finish(r["id"])
         self.g.start(r["id"])
@@ -210,7 +233,7 @@ class LifecycleTest(GameTest):
         r = self.live_rumble()
         self.win(r)
         self.g.finish(r["id"])
-        self.g.create_rumble()
+        self.g.create_rumble(EVENT)
         with self.assertRaises(GameError):
             self.g.reopen(r["id"])
 
@@ -219,11 +242,36 @@ class LifecycleTest(GameTest):
         with self.assertRaises(GameError):
             self.g.reopen(r["id"])
 
+    def test_history_by_event(self):
+        # Men's and women's Rumbles of one event stay separate Rumbles but
+        # are grouped under the event; case differences are one event.
+        played = [("Royal Rumble 1997", "Men's", 0),
+                  ("royal rumble 1997", "Women's", 1),
+                  ("Royal Rumble 1998", "", 0)]
+        for event, label, winner in played:
+            r, _ = self.g.create_rumble(event, 30, label)
+            self.g.start(r["id"])
+            self.win(self.g.rumble(r["id"]), player=winner)
+            self.g.finish(r["id"])
+        h = self.g.history()
+        self.assertEqual([(x["event"], x["label"]) for x in h["rumbles"]],
+                         [("Royal Rumble 1998", ""),
+                          ("royal rumble 1997", "Women's"),
+                          ("Royal Rumble 1997", "Men's")])
+        events = h["events"]
+        self.assertEqual([e["event"] for e in events],
+                         ["Royal Rumble 1998", "royal rumble 1997"])
+        self.assertEqual(events[0]["rumbles"], [3])
+        self.assertEqual(events[1]["rumbles"], [2, 1])
+        self.assertEqual(events[1]["points"], [15, 15])
+        self.assertEqual(events[1]["won"], [1, 1])
+        self.assertEqual(events[0]["won"], [1, 0])
+
     def test_ids_keep_counting(self):
         r1 = self.live_rumble()
         self.win(r1)
         self.g.finish(r1["id"])
-        r2, _ = self.g.create_rumble()
+        r2, _ = self.g.create_rumble(EVENT)
         self.assertEqual(r2["id"], 2)
 
     def test_unknown_rumble(self):
@@ -231,7 +279,7 @@ class LifecycleTest(GameTest):
             self.g.start(99)
 
     def live_rumble(self):
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         self.g.start(r["id"])
         return self.g.rumble(r["id"])
 
@@ -257,7 +305,7 @@ class WrestlerTest(GameTest):
     def test_edits_refused_in_setup(self):
         self.g.update_wrestler(self.id, 0, self.a, winner=True)
         self.g.finish(self.id)
-        r, _ = self.g.create_rumble()
+        r, _ = self.g.create_rumble(EVENT)
         n = self.numbers(r, 0)[0]
         with self.assertRaises(GameError):
             self.g.update_wrestler(r["id"], 0, n, name="X")
@@ -409,7 +457,8 @@ class ValidationTest(unittest.TestCase):
 
     def good(self):
         rng = random.Random(5)
-        r = {"id": 1, "label": "", "created": "2026-01-31T01:00:00Z",
+        r = {"id": 1, "event": "Royal Rumble 1997", "label": "",
+             "created": "2026-01-31T01:00:00Z",
              "entrants": 30, "status": "live", "winner": None,
              "wrestlers": G.dealt_wrestlers(30, rng)}
         return {"version": 1, "players": ["A", "B"], "rumbles": [r]}
@@ -438,6 +487,11 @@ class ValidationTest(unittest.TestCase):
             lambda d: d.update(players=["A", "a"]),
             lambda d: d.update(players=[]),  # rumbles without players
             lambda d: r0(d).update(entrants=5),
+            lambda d: r0(d).update(event=""),
+            lambda d: r0(d).update(event="  "),
+            lambda d: r0(d).update(event=None),
+            lambda d: r0(d).update(event="x" * 61),
+            lambda d: r0(d).pop("event"),
             lambda d: r0(d).update(status="paused"),
             lambda d: r0(d).update(status="finished"),  # no winner
             lambda d: r0(d).update(id=True),

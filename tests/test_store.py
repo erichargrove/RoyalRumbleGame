@@ -258,7 +258,7 @@ class GameFileTest(TempDirTest):
     def test_game_saves_valid_file_and_reloads(self):
         with Game(self.path) as g:
             g.set_players(["Eric", "Friend"])
-            g.create_rumble(30, "Men's")
+            g.create_rumble("Royal Rumble 1997", 30, "Men's")
         data = self.read()
         self.assertEqual(data["players"], ["Eric", "Friend"])
         self.assertEqual(len(data["rumbles"]), 1)

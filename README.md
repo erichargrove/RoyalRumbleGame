@@ -28,6 +28,10 @@ mistake never leaves a stale total. All of it lives in
 ## Rules the app enforces
 
 - Exactly two players, with different names (up to 30 characters).
+- Every Rumble has an event name, e.g. "Royal Rumble 1997" (required, up to
+  60 characters); history and stats are organized by it. An optional label
+  (up to 40 characters, e.g. "Men's") tells apart Rumbles of the same event.
+  Both can be changed any time, even after the Rumble is finished.
 - A Rumble has 10 to 60 entrants (default 30). Each player gets 5 different
   numbers from 1 to that count, never the same number as the other player.
   Numbers can be re-dealt, and the entrant count changed, only before the

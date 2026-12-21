@@ -13,6 +13,8 @@ always worked out from the current data and fixing a mistake never leaves
 a stale total.
 """
 
+import unicodedata
+
 ELIMINATION_POINTS = 1
 OPPONENT_ELIMINATION_BONUS = 1
 FINAL_FOUR_POINTS = 5
@@ -85,3 +87,34 @@ def all_time_totals(rumbles):
         if finished:
             t["average"] = round(t["total_points"] / len(finished), 1)
     return {"rumbles": len(finished), "ties": ties, "players": totals}
+
+
+def event_key(event):
+    """Event names that differ only in case or Unicode form are one event."""
+    return unicodedata.normalize("NFC", event.casefold())
+
+
+def event_totals(rumbles):
+    """Finished Rumbles grouped by event name, newest event first.
+
+    Each group: ``event`` (as written on its newest Rumble), ``rumbles``
+    (ids, newest first; e.g. the men's and women's Rumble of one event),
+    ``points`` per player summed over them, ``won`` per player (Rumbles
+    where they scored more) and ``ties``.
+    """
+    groups = {}
+    for r in sorted((r for r in rumbles if r["status"] == "finished"),
+                    key=lambda r: r["id"], reverse=True):
+        g = groups.setdefault(event_key(r["event"]), {
+            "event": r["event"], "rumbles": [], "points": [0, 0],
+            "won": [0, 0], "ties": 0})
+        g["rumbles"].append(r["id"])
+        scores = rumble_scores(r)
+        for p in PLAYERS:
+            g["points"][p] += scores[p]
+        lead = leader(scores)
+        if lead is None:
+            g["ties"] += 1
+        else:
+            g["won"][lead] += 1
+    return list(groups.values())

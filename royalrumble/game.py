@@ -26,13 +26,14 @@ FINAL_FOUR_SIZE = 4
 MAX_PLAYER_NAME = 30
 MAX_WRESTLER_NAME = 60
 MAX_LABEL = 40
+MAX_EVENT = 60
 
 STATUSES = ("setup", "live", "finished")
 ELIMINATION_KINDS = ("plain", "opponent")
 
 WRESTLER_KEYS = {"player", "number", "name", "non_roster", "eliminations",
                  "opponent_eliminations", "final_four", "winner"}
-RUMBLE_KEYS = {"id", "label", "created", "entrants", "status", "winner",
+RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner",
                "wrestlers"}
 TOP_KEYS = {"version", "players", "rumbles"}
 
@@ -91,6 +92,16 @@ def clean_text(text, what, max_length, allow_empty=True):
     if len(text) > max_length:
         raise GameError(f"{what}s can be at most {max_length} characters.")
     return text
+
+
+def clean_event(event):
+    """The event name (required), cleaned like other names."""
+    if not isinstance(event, str):
+        raise GameError("Please enter the event name, e.g. Royal Rumble 1997.")
+    event = clean_text(event, "Event name", MAX_EVENT)
+    if not event:
+        raise GameError("Please enter the event name, e.g. Royal Rumble 1997.")
+    return event
 
 
 def name_key(name):
@@ -182,6 +193,7 @@ def check_rumble(r, what="rumble"):
     _check_keys(r, RUMBLE_KEYS, what)
     _require(_is_int(r["id"]) and r["id"] >= 1, f"{what}: bad id")
     what = f"rumble {r['id']}"
+    _check_text(r["event"], MAX_EVENT, f"{what}: event", allow_empty=False)
     _check_text(r["label"], MAX_LABEL, f"{what}: label")
     _require(isinstance(r["created"], str) and len(r["created"]) <= 40,
              f"{what}: created must be text")
@@ -349,16 +361,18 @@ class Game:
                             f"Rumble.")
 
     def history(self):
-        """Finished Rumbles (newest first) with scores, and all-time totals."""
+        """Finished Rumbles (newest first) with scores, the same grouped by
+        event name, and all-time totals."""
         finished = [r for r in self.data["rumbles"] if r["status"] == "finished"]
         rows = []
         for r in sorted(finished, key=lambda r: r["id"], reverse=True):
             scores = scoring.rumble_scores(r)
-            rows.append({"id": r["id"], "label": r["label"],
+            rows.append({"id": r["id"], "event": r["event"], "label": r["label"],
                          "created": r["created"], "entrants": r["entrants"],
                          "scores": scores, "leader": scoring.leader(scores),
                          "winner": r["winner"]})
         return {"rumbles": rows,
+                "events": scoring.event_totals(self.data["rumbles"]),
                 "totals": scoring.all_time_totals(self.data["rumbles"])}
 
     # ---------------------------------------------------------- players
@@ -379,8 +393,14 @@ class Game:
 
     # ---------------------------------------------------------- rumbles
 
-    def create_rumble(self, entrants=DEFAULT_ENTRANTS, label=""):
-        """Create a Rumble in setup with freshly dealt numbers."""
+    def create_rumble(self, event, entrants=DEFAULT_ENTRANTS, label=""):
+        """Create a Rumble in setup with freshly dealt numbers.
+
+        ``event`` (required) is the Royal Rumble being watched, e.g. "Royal
+        Rumble 1997"; history and stats are organized by it. ``label``
+        (optional, e.g. "Men's") tells apart Rumbles of the same event.
+        """
+        event = clean_event(event)
         check_entrants(entrants)
         label = clean_text(label, "Label", MAX_LABEL)
 
@@ -391,7 +411,8 @@ class Game:
                 raise GameError("Finish (or discard) the current Rumble "
                                 "before starting a new one.")
             new_id = max((r["id"] for r in data["rumbles"]), default=0) + 1
-            r = {"id": new_id, "label": label, "created": now_iso(),
+            r = {"id": new_id, "event": event, "label": label,
+                 "created": now_iso(),
                  "entrants": entrants, "status": "setup", "winner": None,
                  "wrestlers": dealt_wrestlers(entrants, self.rng)}
             data["rumbles"].append(r)
@@ -402,18 +423,22 @@ class Game:
         if r["status"] not in statuses:
             raise GameError(f"Can't {action}: this Rumble is {r['status']}.")
 
-    def update_rumble(self, rumble_id, entrants=None, label=None):
-        """Change the label (until finished) or entrant count (setup only;
-        the numbers are dealt again for the new range)."""
+    def update_rumble(self, rumble_id, entrants=None, label=None, event=None):
+        """Change the event name or label (any time, even when finished:
+        they don't change scores) or the entrant count (setup only; the
+        numbers are dealt again for the new range)."""
         if entrants is not None:
             check_entrants(entrants)
         if label is not None:
             label = clean_text(label, "Label", MAX_LABEL)
+        if event is not None:
+            event = clean_event(event)
 
         def apply(data):
             r = self._find(data, rumble_id)
+            if event is not None:
+                r["event"] = event
             if label is not None:
-                self._in_status(r, "setup", "live", action="change the label")
                 r["label"] = label
             if entrants is not None and entrants != r["entrants"]:
                 self._in_status(r, "setup",
