@@ -182,7 +182,7 @@ way as SaltyBet's:
 ```
 
 The tests only ever use temporary folders, never your real data file. They
-run on Linux, Windows and macOS with Python 3.11 and 3.13 in GitHub Actions.
+run on Linux and Windows with Python 3.11 and 3.13 in GitHub Actions.
 
 To try changes without touching your real data, point the app at a scratch
 file:
