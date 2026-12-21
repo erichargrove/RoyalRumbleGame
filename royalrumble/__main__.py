@@ -154,12 +154,24 @@ def bind(port):
     raise AssertionError("unreachable")
 
 
+def port_number(text):
+    """argparse type: a TCP port, 0 meaning any free port."""
+    try:
+        port = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"{port} is not a port; use 1 to 65535 (or 0 for any free port)")
+    return port
+
+
 def main(argv=None) -> int:
     log_to_file_if_no_console()
     make_console_output_safe()
     parser = argparse.ArgumentParser(
         prog="royalrumble", description="Start Royal Rumble Game in your browser.")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT,
+    parser.add_argument("--port", type=port_number, default=DEFAULT_PORT,
                         help=f"port to listen on (default {DEFAULT_PORT})")
     parser.add_argument("--no-browser", action="store_true",
                         help="do not open the default browser")
@@ -193,6 +205,10 @@ def main(argv=None) -> int:
     config = uvicorn.Config(create_app(session=session, on_quit=quit_server),
                             log_level="warning")
     server = uvicorn.Server(config)
+
+    # Note where this copy listens once it holds the data file, now or
+    # after Try again on the page, so a second launch can find it.
+    session.on_open = lambda: _write_url(session.data_file, url)
 
     def announce():
         while not server.started and not server.should_exit:

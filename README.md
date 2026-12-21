@@ -28,15 +28,16 @@ asks first) or Ctrl+C in the terminal. Everything is saved as you go.
 Options:
 
 - `--no-browser`: don't open a browser; open the printed URL yourself.
-- `--port N`: use another port. If the port is taken, a free one is picked and
-  printed.
+- `--port N`: use another port (1 to 65535, or 0 for any free port). If the
+  port is taken, a free one is picked and printed.
 
 Only one copy can use a data file at a time: the running server holds
 `royalrumble.json.lock` until it stops. Starting the game again while it runs
 just opens the running copy in the browser (it notes where it listens in
 `royalrumble.json.url`, so this works even if it had to pick another port). If
 another copy holds the lock in some other way, the page says so and offers
-**Try again** once that copy is closed.
+**Try again** once that copy is closed (once it works, this copy notes where
+it listens too).
 
 The server only listens on this computer (`127.0.0.1`), refuses requests for
 other host names and writes sent from other web pages, and can't be shown in a

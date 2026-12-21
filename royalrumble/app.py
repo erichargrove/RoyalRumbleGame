@@ -109,6 +109,9 @@ class Session:
         self.startup_error = None
         # Set by the launcher: stops the server (the page's Quit button).
         self.on_quit = None
+        # Set by the launcher: called when open() succeeds after failing
+        # (Try again once the other copy is closed).
+        self.on_open = None
         self.open()
 
     @property
@@ -132,6 +135,11 @@ class Session:
             except Exception as e:  # noqa: BLE001 - shown in the UI
                 traceback.print_exc()
                 self.startup_error = f"{type(e).__name__}: {e}"
+            if self.game is not None and self.on_open is not None:
+                try:
+                    self.on_open()
+                except Exception:  # noqa: BLE001 - only a launcher hint
+                    traceback.print_exc()
             return self.game is not None
 
     def close(self):

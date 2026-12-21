@@ -112,7 +112,57 @@ class LauncherTest(unittest.TestCase):
         holder.close()
         self.assertTrue(self.call(url + "api/session/retry", "POST")
                         ["state"]["status"]["ready"])
+        # Now it holds the data file, so a second launch must find it.
+        self.assertEqual(Path(self.path + ".url").read_text().strip(), url)
+        with mock.patch.object(launcher.webbrowser, "open") as wb:
+            self.assertEqual(launcher.main([]), 0)
+        wb.assert_called_once_with(url)
         self.quit(url, t, result)
+        self.assertFalse(os.path.exists(self.path + ".url"))
+
+    def test_stale_url_file_falls_back_to_the_port(self):
+        url, t, result, _ = self.start_server()
+        port = int(url.rstrip("/").rsplit(":", 1)[1])
+        dead = socket.socket()
+        dead.bind(("127.0.0.1", 0))
+        dead_port = dead.getsockname()[1]
+        dead.close()
+        Path(self.path + ".url").write_text(f"http://127.0.0.1:{dead_port}/\n")
+        self.assertEqual(launcher.running_instance(port, self.path), url)
+        self.quit(url, t, result)
+
+    def test_ctrl_c_stops_cleanly(self):
+        lines = []
+
+        def run(server, sockets):
+            server.started = True
+            deadline = time.monotonic() + 5
+            while not os.path.exists(self.path + ".url"):
+                self.assertLess(time.monotonic(), deadline, ".url not written")
+                time.sleep(0.02)
+            raise KeyboardInterrupt
+
+        with mock.patch("builtins.print", side_effect=lambda *a, **k:
+                        lines.append(" ".join(map(str, a)))), \
+                mock.patch.object(launcher.uvicorn.Server, "run", run):
+            self.assertEqual(launcher.main(["--no-browser", "--port", "0"]), 0)
+        self.assertIn("Royal Rumble Game stopped.", lines)
+        self.assertFalse(os.path.exists(self.path + ".url"))
+        with Game(self.path) as g:  # the lock was released
+            self.assertEqual(g.players, [])
+
+    def test_invalid_port_refused(self):
+        for port in ("70000", "65536", "-1", "abc", "1.5"):
+            with self.subTest(port=port), \
+                    mock.patch("sys.stderr", io.StringIO()) as err, \
+                    mock.patch.object(launcher, "Session") as session:
+                with self.assertRaises(SystemExit) as cm:
+                    launcher.main(["--no-browser", "--port", port])
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn("--port", err.getvalue())
+                session.assert_not_called()
+        self.assertEqual(launcher.port_number("0"), 0)
+        self.assertEqual(launcher.port_number("65535"), 65535)
 
     def test_running_instance_checks_app_and_data_file(self):
         s = socket.socket()
