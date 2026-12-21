@@ -11,4 +11,4 @@ build/
 dist/
 
 # Screenshots from local UI checks.
-screenshots/
+/screenshots/
