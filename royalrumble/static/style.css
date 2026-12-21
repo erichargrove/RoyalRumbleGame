@@ -284,5 +284,21 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .row-link { cursor: pointer; }
 .row-link:hover { background: var(--surface-2); }
 
+/* ---------------------------------------------------------- result/finish */
+.result { display: flex; align-items: center; gap: 20px; padding: 20px 24px;
+  border-color: var(--gold); background: color-mix(in srgb, var(--gold) 10%, var(--surface));
+  animation: pop .3s ease-out; }
+.result-trophy { font-size: 56px; filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--gold) 55%, transparent));
+  animation: bounce 1.2s ease-in-out 2; }
+.result-text { flex: 1; }
+.result-title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; }
+.result-actions { display: flex; gap: 10px; align-items: center; }
+@keyframes bounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px) rotate(-6deg); } }
+.confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
+.confetti i { position: absolute; top: -20px; width: 9px; height: 14px; border-radius: 2px; opacity: .9;
+  animation-name: fall; animation-timing-function: cubic-bezier(.3, .6, .5, 1); animation-fill-mode: forwards; }
+@keyframes fall { to { transform: translate(var(--drift), 105vh) rotate(var(--spin)); opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .result, .result-trophy { animation: none; } }
+
 /* ---------------------------------------------------------------- footer */
 .foot { width: 100%; max-width: var(--page-max); margin: 0 auto; padding: 4px 24px 24px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }

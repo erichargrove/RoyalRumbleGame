@@ -87,6 +87,7 @@ const ui = {
   setupEntrants: null,          // entrant count typed on the Setup screen
   meta: {},                     // "id:event" / "id:label" -> text being typed
   confirm: null,                // "discard" | "start-over" | "quit" | "reopen"
+  celebrate: null,              // id of the Rumble just finished (result card)
   dismissed: new Set(),
   stopped: false,
 };
@@ -654,7 +655,10 @@ function renderLive(r) {
           metaEditor(r, "label"),
           h("button", { class: "btn primary big", type: "button", disabled: !canFinish,
             title: canFinish ? "Save the final result" : "Tick the winner first",
-            onclick: () => act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.") },
+            onclick: async () => {
+              const out = await act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.");
+              if (out) { ui.celebrate = r.id; go(`#history/${r.id}`); confetti(); }
+            } },
           "🏁 Finish Rumble"),
           canFinish ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
             : h("small", { class: "muted" }, "Tick the winner to finish.")))),
@@ -718,7 +722,11 @@ function renderHistory() {
       ev.rumbles.map((id) => byId.get(id)).filter(Boolean).map(rumbleRow));
   });
   const list = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "By event")),
+    h("div", { class: "card-head" }, h("h2", {}, "By event"),
+      groups.length ? h("a", { class: "btn small", href: "/api/export.csv", download: "royal-rumble-history.csv",
+        title: "One row per wrestler of every finished Rumble, for spreadsheets" }, "⬇ CSV") : null,
+      groups.length ? h("a", { class: "btn small", href: "/api/export.json", download: "royal-rumble-history.json",
+        title: "Everything, with scores and totals" }, "⬇ JSON") : null),
     groups.length ? h("table", { class: "history-table" },
       h("thead", {}, h("tr", {},
         h("th", {}, "Event / Rumble"), h("th", {}, "Date"), h("th", { class: "num" }, "Entrants"),
@@ -727,6 +735,43 @@ function renderHistory() {
       groups)
       : h("p", { class: "muted" }, "No finished Rumbles yet. Finish one and it shows up here."));
   return [stats, list];
+}
+
+function resultCard(r) {
+  const w = r.wrestlers.find((x) => x.winner);
+  const lead = r.leader;
+  const headline = lead == null
+    ? `It's a tie, ${r.scores[0]} to ${r.scores[1]}!`
+    : `${r.players[lead]} wins, ${r.scores[lead]} to ${r.scores[1 - lead]}!`;
+  return h("section", { class: "card result", role: "status" },
+    h("div", { class: "result-trophy", "aria-hidden": "true" }, "🏆"),
+    h("div", { class: "result-text" },
+      h("h2", { class: "result-title" }, headline),
+      w ? h("p", {}, `#${w.number}${w.name ? ` ${w.name}` : ""} won the Rumble for ${r.players[w.player]}.`) : null,
+      h("p", { class: "muted" }, "Saved to History. Reopen it below if something needs fixing.")),
+    h("div", { class: "result-actions" },
+      h("a", { class: "btn primary big", href: "#rumble" }, "New Rumble"),
+      h("a", { class: "btn", href: "#history" }, "All Rumbles")));
+}
+
+/** A short burst of confetti in the theme's colours (skipped when the
+ *  system asks for reduced motion). */
+function confetti() {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const layer = h("div", { class: "confetti", "aria-hidden": "true" });
+  const colours = ["--p0", "--p1", "--gold", "--good", "--bad"];
+  for (let i = 0; i < 90; i++) {
+    const piece = h("i");
+    piece.style.left = `${Math.random() * 100}%`;
+    piece.style.background = `var(${colours[i % colours.length]})`;
+    piece.style.animationDelay = `${Math.random() * 0.6}s`;
+    piece.style.animationDuration = `${2.2 + Math.random() * 1.6}s`;
+    piece.style.setProperty("--drift", `${(Math.random() - 0.5) * 240}px`);
+    piece.style.setProperty("--spin", `${(Math.random() - 0.5) * 1440}deg`);
+    layer.append(piece);
+  }
+  document.body.append(layer);
+  setTimeout(() => layer.remove(), 4500);
 }
 
 function stat(label, value, title) {
@@ -755,6 +800,7 @@ function renderHistoryDetail() {
       h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; render(); } }, "Cancel"));
   } else reopenUi = h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = "reopen"; render(); } }, "Reopen…");
   return [
+    ui.celebrate === r.id && r.status === "finished" ? resultCard(r) : null,
     h("section", { class: "card rumble-head" },
       h("div", { class: "head-main" },
         h("div", {},
@@ -813,7 +859,12 @@ async function boot() {
   setupThemes();
   holdRendering();
   readHash();
-  window.addEventListener("hashchange", () => { ui.confirm = null; readHash(); render(); });
+  window.addEventListener("hashchange", () => {
+    ui.confirm = null;
+    readHash();
+    if (ui.historyOpen !== ui.celebrate) ui.celebrate = null;
+    render();
+  });
   document.getElementById("quit").addEventListener("click", () => { ui.confirm = "quit"; renderBanners(); });
   // Unsaved typed names go out before the page closes.
   window.addEventListener("beforeunload", () => {

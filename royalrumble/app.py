@@ -20,12 +20,13 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
+                               Response)
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
-from . import __version__, scoring
+from . import __version__, export, scoring
 from . import game as rules
 from .game import Game, GameError
 from .store import (AlreadyRunningError, LockUnavailableError, StoreError,
@@ -454,6 +455,22 @@ def create_app(session: Session | None = None, data_file=None,
         with session.lock:
             g = session.require_game()
             return {**g.history(), "players": g.players}
+
+    @app.get("/api/export.json")
+    def export_json():
+        with session.lock:
+            data = export.to_json(session.require_game().data)
+        return JSONResponse(data, headers={
+            "Content-Disposition": 'attachment; filename="royal-rumble-history.json"'})
+
+    @app.get("/api/export.csv")
+    def export_csv():
+        with session.lock:
+            text = export.to_csv(session.require_game().data)
+        # A BOM so spreadsheet apps read names with accents or emoji right.
+        return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition":
+                                 'attachment; filename="royal-rumble-history.csv"'})
 
     # -------------------------------------------------------- frontend
 

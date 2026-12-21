@@ -67,7 +67,9 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   type), the **+ Elimination** and **+ (opponent)'s wrestler** buttons with a
   **−** to take one back, and the Final four, Winner and Non-roster ticks.
   Hover over a wrestler's points to see where they come from. **Finish
-  Rumble** is enabled once a winner is ticked.
+  Rumble** is enabled once a winner is ticked; it shows the final card with
+  the result (and a little confetti, unless your system asks for reduced
+  motion).
 - **History** shows all-time totals per player (Rumbles won, total points,
   average, and how often their wrestler won the Rumble), then the finished
   Rumbles grouped by event: each event with both players' points for it (and
@@ -75,6 +77,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   scores. Click one to see its final card, read-only; its event name and
   label can still be corrected there, and **Reopen…** makes it live again to
   fix a mistake.
+  **⬇ CSV** downloads one row per wrestler of every finished Rumble (for
+  spreadsheets); **⬇ JSON** downloads everything with scores and totals.
 
 Clicks are sent one at a time in order, so quick taps on a counter all count.
 If the data file can't be loaded, or another copy of the app is already using
@@ -144,6 +148,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
+| `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler) |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
