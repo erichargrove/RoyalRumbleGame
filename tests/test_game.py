@@ -21,7 +21,7 @@ class DealTest(unittest.TestCase):
 
     def test_five_unique_each_no_overlap_in_range(self):
         rng = random.Random(1)
-        for entrants in (10, 20, 30, 40, 60):
+        for entrants in (10, 20, 30, 40, 50, 60):
             for _ in range(200):
                 a, b = G.deal(entrants, rng)
                 self.assertEqual(len(a), 5)

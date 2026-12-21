@@ -12,7 +12,7 @@ Two players watch a Royal Rumble together. For each Rumble, the app deals each p
 | --- | --- |
 | Players | Exactly two. Names set once (stored), reused each Rumble. |
 | Event name | Required for every Rumble: the Royal Rumble event being watched, e.g. "Royal Rumble 1997". Entered when creating the Rumble, editable afterward (even once finished). History and stats are organized by it. Cleaned like other names (trimmed, NFC, at most 60 characters, no control or invisible characters). |
-| Entrants per Rumble | Configurable when creating a Rumble, default 30 (20, 40 or any whole number from 10 to 60). Men's and women's Rumbles are simply separate Rumbles; an optional label (e.g. "Men's") is stored with each. |
+| Entrants per Rumble | Configurable when creating a Rumble, default 30 (20, 40, 50 or any whole number from 10 to 60; 50 is for the Greatest Royal Rumble). Men's and women's Rumbles are simply separate Rumbles; an optional label (e.g. "Men's") is stored with each. |
 | Dealing numbers | 5 unique numbers per player, drawn from 1..N with no overlap between players. Numbers can be re-dealt until the Rumble is started. |
 | Unassigned numbers | Not tracked at all. The app only tracks the 10 wrestlers the players own. |
 | Wrestler name | Typed live per number (name field next to each number), plus a "non-roster" checkbox (celebrity, announce team, etc.). |

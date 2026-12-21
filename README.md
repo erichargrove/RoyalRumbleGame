@@ -75,7 +75,7 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   the Home screen.
 - **Home** starts a new Rumble: the event name (required, e.g. "Royal Rumble
   1997"; a "Same as last" shortcut fills in the previous one for the other
-  Rumble of that night), the entrant count (10 to 60, with 20/30/40 shortcuts)
+  Rumble of that night), the entrant count (10 to 60, with 20/30/40/50 shortcuts)
   and an optional label (Men's, Women's or anything else).
 - **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
   change the entrant count (deals again), or discard. **Start Rumble** locks
