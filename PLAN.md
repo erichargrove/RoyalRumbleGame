@@ -1,6 +1,6 @@
 # Royal Rumble Game: plan
 
-Status: plan agreed with Eric on 2026-12-21. Nothing is built yet. Written by the Planner bot; hand to a builder when ready.
+Status: plan agreed with Eric on 2026-12-21. Written by the Planner bot. Updated the same day with Eric's requirement of a required event name per Rumble (see "Event name").
 
 ## What it is
 
@@ -11,6 +11,7 @@ Two players watch a Royal Rumble together. For each Rumble, the app deals each p
 | Topic | Decision |
 | --- | --- |
 | Players | Exactly two. Names set once (stored), reused each Rumble. |
+| Event name | Required for every Rumble: the Royal Rumble event being watched, e.g. "Royal Rumble 1997". Entered when creating the Rumble, editable afterward (even once finished). History and stats are organized by it. Cleaned like other names (trimmed, NFC, at most 60 characters, no control or invisible characters). |
 | Entrants per Rumble | Configurable when creating a Rumble, default 30 (20, 40 or any whole number from 10 to 60). Men's and women's Rumbles are simply separate Rumbles; an optional label (e.g. "Men's") is stored with each. |
 | Dealing numbers | 5 unique numbers per player, drawn from 1..N with no overlap between players. Numbers can be re-dealt until the Rumble is started. |
 | Unassigned numbers | Not tracked at all. The app only tracks the 10 wrestlers the players own. |
@@ -47,6 +48,7 @@ The app derives "elimination of opponent" points from its own counter, so the to
   "rumbles": [
     {
       "id": 1,
+      "event": "Royal Rumble 1997",
       "label": "Men's",
       "created": "2026-01-31T01:00:00Z",
       "entrants": 30,
@@ -71,23 +73,28 @@ The app derives "elimination of opponent" points from its own counter, so the to
 
 Scores are always computed from this data and never stored, so fixing a mistake never leaves a stale total. The JSON file uses the same safety rules as SaltyBet: atomic save, `.bak` backup, corrupt-file copy, and a lock file so only one copy runs.
 
+## Event name
+
+Each Rumble is labeled with the event being watched ("Royal Rumble 1997"), so history and stats show how each player did at each Rumble event. It is required, because it is what the stats are organized by. The optional label stays: a 1997 men's Rumble and a 1997 women's Rumble are separate Rumbles under the same event name. Event names that differ only in upper/lower case count as one event.
+
 ## Screens
 
-1. **Home**: start a new Rumble (entrant count, optional label), continue the live one, link to history. First run asks for the two player names.
+1. **Home**: start a new Rumble (event name, required; entrant count; optional label), continue the live one, link to history. First run asks for the two player names.
 2. **Setup**: shows each player's 5 dealt numbers, with a "Re-deal" button. "Start Rumble" locks the numbers.
-3. **Live**: two player panels side by side with a running total each. Each wrestler card shows its number, name field, non-roster checkbox, the two plus buttons with minus buttons and counts, final-four and winner checkboxes, and its points. Layout is designed for a desktop browser window; large, easy-to-click buttons.
-4. **History**: past Rumbles and all-time totals; open one to see its final card (read-only unless "reopen" is pressed).
+3. **Live**: shows the event name (editable) and label, then two player panels side by side with a running total each. Each wrestler card shows its number, name field, non-roster checkbox, the two plus buttons with minus buttons and counts, final-four and winner checkboxes, and its points. Layout is designed for a desktop browser window; large, easy-to-click buttons.
+4. **History**: all-time totals, then past Rumbles grouped by event name, which is the main identifier: each event shows each player's score for that event, and each of its Rumbles (by label) with its scores; open one to see its final card (read-only unless "reopen" is pressed). The event name and label can be corrected there.
 
 ## API (FastAPI)
 
 - `GET /api/state`: players, current Rumble, history summary.
 - `POST /api/players`: set the two player names.
-- `POST /api/rumbles`: create (entrants, label), dealing numbers.
+- `POST /api/rumbles`: create (event, required; entrants; label), dealing numbers.
+- `PATCH /api/rumbles/{id}`: change event or label (any time) or entrants (setup only).
 - `POST /api/rumbles/{id}/redeal`: only while status is `setup`.
 - `POST /api/rumbles/{id}/start`, `.../finish`, `.../reopen`.
 - `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}`: name, non_roster, final_four, winner.
 - `POST .../eliminations` with `{kind: "plain" | "opponent", delta: +1 | -1}`; the backend refuses to go below zero or to let `opponent_eliminations` exceed `eliminations`.
-- `GET /api/history`: past Rumbles and all-time totals.
+- `GET /api/history`: past Rumbles, the same grouped by event with each player's score per event, and all-time totals.
 - All scoring lives in one Python module with unit tests; the routes stay thin.
 
 ## Phases (suggested PRs)

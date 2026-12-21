@@ -1,0 +1,600 @@
+"""The game: players, Rumbles, dealing and every rule about changing them.
+
+The data model is the plain JSON of the data file (see PLAN.md, "Data
+model"); scores are never stored, they come from ``scoring``. Every change
+goes through ``Game``, which checks it, applies it and saves. A change that
+breaks a rule raises ``GameError`` (its message is meant for the players)
+and leaves the data untouched.
+"""
+
+import copy
+import random
+import unicodedata
+from datetime import datetime, timezone
+
+from . import scoring
+from .store import DataFileError, JsonStore, StoreError, default_data_file
+
+DATA_VERSION = 1
+
+MIN_ENTRANTS = 10
+MAX_ENTRANTS = 60
+DEFAULT_ENTRANTS = 30
+NUMBERS_PER_PLAYER = 5
+FINAL_FOUR_SIZE = 4
+
+MAX_PLAYER_NAME = 30
+MAX_WRESTLER_NAME = 60
+MAX_LABEL = 40
+MAX_EVENT = 60
+
+STATUSES = ("setup", "live", "finished")
+ELIMINATION_KINDS = ("plain", "opponent")
+
+WRESTLER_KEYS = {"player", "number", "name", "non_roster", "eliminations",
+                 "opponent_eliminations", "final_four", "winner"}
+RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner",
+               "wrestlers"}
+TOP_KEYS = {"version", "players", "rumbles"}
+
+
+class GameError(StoreError):
+    """A change was refused; the message is meant for the players."""
+
+    status_code = 400
+
+
+class NotFoundError(GameError):
+    """No such Rumble or wrestler."""
+
+    status_code = 404
+
+
+# -------------------------------------------------------------------- names
+
+# Control characters, invisible format characters (zero-width spaces, bidi
+# overrides), lone surrogates and line/paragraph separators.
+_FORBIDDEN_CATEGORIES = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+_ZWJ = "\u200d"  # Allowed only between two non-ASCII characters (emoji).
+
+
+def text_problem(text):
+    """Why ``text`` can't be used as a name or label, or None if it can."""
+    if not isinstance(text, str):
+        return "Names must be text."
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return "Names can't contain broken (unpaired surrogate) characters."
+    for i, ch in enumerate(text):
+        if ch == _ZWJ:
+            before = text[i - 1] if i > 0 else ""
+            after = text[i + 1] if i + 1 < len(text) else ""
+            if before > "\x7f" and after > "\x7f" and before != _ZWJ:
+                continue
+        if unicodedata.category(ch) in _FORBIDDEN_CATEGORIES:
+            return ("Names can't contain control characters, line breaks or "
+                    "invisible formatting characters.")
+    return None
+
+
+def clean_text(text, what, max_length, allow_empty=True):
+    """NFC-normalize and strip typed text, or raise GameError."""
+    problem = text_problem(text)
+    if problem:
+        raise GameError(problem)
+    text = unicodedata.normalize("NFC", text).strip()
+    problem = text_problem(text)
+    if problem:
+        raise GameError(problem)
+    if not text and not allow_empty:
+        raise GameError(f"Please enter a {what.lower()}.")
+    if len(text) > max_length:
+        raise GameError(f"{what}s can be at most {max_length} characters.")
+    return text
+
+
+def clean_event(event):
+    """The event name (required), cleaned like other names."""
+    if not isinstance(event, str):
+        raise GameError("Please enter the event name, e.g. Royal Rumble 1997.")
+    event = clean_text(event, "Event name", MAX_EVENT)
+    if not event:
+        raise GameError("Please enter the event name, e.g. Royal Rumble 1997.")
+    return event
+
+
+def name_key(name):
+    return unicodedata.normalize("NFC", name.casefold())
+
+
+# ------------------------------------------------------------------ dealing
+
+def check_entrants(entrants):
+    if not _is_int(entrants) or not MIN_ENTRANTS <= entrants <= MAX_ENTRANTS:
+        raise GameError(f"The number of entrants must be a whole number from "
+                        f"{MIN_ENTRANTS} to {MAX_ENTRANTS}.")
+    return entrants
+
+
+def deal(entrants, rng):
+    """Deal 5 different numbers from 1..entrants to each player, no overlap.
+
+    Returns ``[numbers of player 0, numbers of player 1]``, each sorted.
+    The same ``rng`` state always gives the same deal.
+    """
+    check_entrants(entrants)
+    drawn = rng.sample(range(1, entrants + 1), 2 * NUMBERS_PER_PLAYER)
+    return [sorted(drawn[:NUMBERS_PER_PLAYER]),
+            sorted(drawn[NUMBERS_PER_PLAYER:])]
+
+
+def new_wrestler(player, number):
+    return {"player": player, "number": number, "name": "",
+            "non_roster": False, "eliminations": 0,
+            "opponent_eliminations": 0, "final_four": False, "winner": False}
+
+
+def dealt_wrestlers(entrants, rng):
+    hands = deal(entrants, rng)
+    return [new_wrestler(p, n) for p in scoring.PLAYERS for n in hands[p]]
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --------------------------------------------------------------- validation
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _require(cond, message):
+    if not cond:
+        raise DataFileError(message)
+
+
+def _check_keys(obj, keys, what):
+    _require(isinstance(obj, dict), f"{what} must be an object")
+    missing = keys - obj.keys()
+    extra = obj.keys() - keys
+    _require(not missing, f"{what} is missing {sorted(missing)}")
+    _require(not extra, f"{what} has unknown keys {sorted(extra)}")
+
+
+def _check_text(value, max_length, what, allow_empty=True):
+    _require(isinstance(value, str), f"{what} must be text")
+    _require(text_problem(value) is None, f"{what} has invalid characters")
+    _require(len(value) <= max_length, f"{what} is too long")
+    _require(allow_empty or value.strip(), f"{what} is empty")
+
+
+def _check_wrestler(w, entrants, what):
+    _check_keys(w, WRESTLER_KEYS, what)
+    _require(w["player"] in scoring.PLAYERS and _is_int(w["player"]),
+             f"{what}: player must be 0 or 1")
+    _require(_is_int(w["number"]) and 1 <= w["number"] <= entrants,
+             f"{what}: number must be from 1 to {entrants}")
+    _check_text(w["name"], MAX_WRESTLER_NAME, f"{what}: name")
+    for key in ("non_roster", "final_four", "winner"):
+        _require(isinstance(w[key], bool), f"{what}: {key} must be true/false")
+    for key in ("eliminations", "opponent_eliminations"):
+        _require(_is_int(w[key]) and 0 <= w[key] <= entrants - 1,
+                 f"{what}: {key} must be from 0 to {entrants - 1}")
+    _require(w["opponent_eliminations"] <= NUMBERS_PER_PLAYER,
+             f"{what}: opponent_eliminations must be at most "
+             f"{NUMBERS_PER_PLAYER}")
+    _require(w["opponent_eliminations"] <= w["eliminations"],
+             f"{what}: opponent_eliminations is more than eliminations")
+    _require(not w["winner"] or w["final_four"],
+             f"{what}: a winner must be in the final four")
+
+
+def check_rumble(r, what="rumble"):
+    """Raise DataFileError unless ``r`` is a valid Rumble."""
+    _check_keys(r, RUMBLE_KEYS, what)
+    _require(_is_int(r["id"]) and r["id"] >= 1, f"{what}: bad id")
+    what = f"rumble {r['id']}"
+    _check_text(r["event"], MAX_EVENT, f"{what}: event", allow_empty=False)
+    _check_text(r["label"], MAX_LABEL, f"{what}: label")
+    _require(isinstance(r["created"], str) and len(r["created"]) <= 40,
+             f"{what}: created must be text")
+    _require(_is_int(r["entrants"])
+             and MIN_ENTRANTS <= r["entrants"] <= MAX_ENTRANTS,
+             f"{what}: entrants must be from {MIN_ENTRANTS} to {MAX_ENTRANTS}")
+    _require(r["status"] in STATUSES, f"{what}: unknown status")
+    wrestlers = r["wrestlers"]
+    _require(isinstance(wrestlers, list)
+             and len(wrestlers) == 2 * NUMBERS_PER_PLAYER,
+             f"{what}: must have {2 * NUMBERS_PER_PLAYER} wrestlers")
+    for i, w in enumerate(wrestlers):
+        _check_wrestler(w, r["entrants"], f"{what} wrestler {i + 1}")
+    numbers = [w["number"] for w in wrestlers]
+    _require(len(set(numbers)) == len(numbers),
+             f"{what}: an entry number is dealt twice")
+    for p in scoring.PLAYERS:
+        _require(sum(w["player"] == p for w in wrestlers) == NUMBERS_PER_PLAYER,
+                 f"{what}: each player must have {NUMBERS_PER_PLAYER} numbers")
+    _require(sum(w["final_four"] for w in wrestlers) <= FINAL_FOUR_SIZE,
+             f"{what}: more than {FINAL_FOUR_SIZE} in the final four")
+    winners = [w for w in wrestlers if w["winner"]]
+    _require(len(winners) <= 1, f"{what}: more than one winner")
+    winner = r["winner"]
+    if winners:
+        _require(winner == {"player": winners[0]["player"],
+                            "number": winners[0]["number"]},
+                 f"{what}: winner does not match the winning wrestler")
+    else:
+        _require(winner is None, f"{what}: winner set but no wrestler won")
+    _require(r["status"] != "finished" or winners,
+             f"{what}: finished without a winner")
+    if r["status"] == "setup":
+        _require(all(w == new_wrestler(w["player"], w["number"])
+                     for w in wrestlers),
+                 f"{what}: still in setup but already has results")
+
+
+def validate_data(data):
+    """The loaded JSON if it is a valid data file, else DataFileError."""
+    _check_keys(data, TOP_KEYS, "The data file")
+    _require(data["version"] == DATA_VERSION and _is_int(data["version"]),
+             f"Unknown data file version {data['version']!r}")
+    players = data["players"]
+    _require(isinstance(players, list) and len(players) in (0, 2),
+             "players must be a list of two names (or empty)")
+    for i, name in enumerate(players):
+        _check_text(name, MAX_PLAYER_NAME, f"player {i + 1}",
+                    allow_empty=False)
+    if players:
+        _require(name_key(players[0]) != name_key(players[1]),
+                 "The two players have the same name")
+    rumbles = data["rumbles"]
+    _require(isinstance(rumbles, list), "rumbles must be a list")
+    ids = set()
+    for i, r in enumerate(rumbles):
+        check_rumble(r, f"rumble #{i + 1}")
+        _require(r["id"] not in ids, f"rumble id {r['id']} is used twice")
+        ids.add(r["id"])
+    _require(sum(r["status"] != "finished" for r in rumbles) <= 1,
+             "More than one Rumble is unfinished")
+    _require(players or not rumbles, "Rumbles exist but no players are set")
+    return data
+
+
+def empty_data():
+    return {"version": DATA_VERSION, "players": [], "rumbles": []}
+
+
+# --------------------------------------------------------------------- game
+
+class Game:
+    """Players and Rumbles in one locked data file."""
+
+    def __init__(self, data_file=None, rng=None, lock=True):
+        self.rng = rng or random.Random()
+        self.store = JsonStore(data_file or default_data_file(),
+                               validate_data, empty_data, lock=lock)
+
+    # ---------------------------------------------------------- plumbing
+
+    @property
+    def data(self):
+        return self.store.data
+
+    @property
+    def data_file(self):
+        return self.store.path
+
+    def close(self):
+        self.store.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def blocked(self):
+        """Why nothing may be changed right now, or None."""
+        if not self.store.load_failed:
+            return None
+        reason = ("The data file could not be loaded and saving is "
+                  "disabled, so nothing can be changed.")
+        if self.store.can_start_over():
+            return (f"{reason} Start over (a copy of the file was kept), or "
+                    f"close the app, fix the file and restart.")
+        return (f"{reason} Close the app, fix the data file or move it out "
+                f"of the way, then restart.")
+
+    def _change(self, fn):
+        """Run ``fn`` on a copy of the data; keep and save it if it worked.
+
+        Returns ``(fn's result, saved)``. If the save fails the change is
+        still kept in memory (and saved with the next change), so a tap is
+        never lost; ``saved`` is False and ``store.last_save_error`` says
+        why.
+        """
+        reason = self.blocked()
+        if reason:
+            raise GameError(reason)
+        work = copy.deepcopy(self.store.data)
+        result = fn(work)
+        validate_data(work)  # Never keep data the loader would refuse.
+        self.store.data = work
+        return result, self.store.save()
+
+    def start_over(self):
+        """After a failed load: drop it and start with an empty file."""
+        self.store.start_over()
+        return self.store.save()
+
+    # ------------------------------------------------------------ reads
+
+    @property
+    def players(self):
+        return list(self.data["players"])
+
+    def rumbles(self):
+        return self.data["rumbles"]
+
+    def current(self):
+        """The Rumble in setup or live, or None."""
+        for r in self.data["rumbles"]:
+            if r["status"] != "finished":
+                return r
+        return None
+
+    @staticmethod
+    def _find(data, rumble_id):
+        for r in data["rumbles"]:
+            if r["id"] == rumble_id:
+                return r
+        raise NotFoundError(f"There is no Rumble {rumble_id}.")
+
+    def rumble(self, rumble_id):
+        return self._find(self.data, rumble_id)
+
+    @staticmethod
+    def _wrestler(r, player, number):
+        for w in r["wrestlers"]:
+            if w["player"] == player and w["number"] == number:
+                return w
+        raise NotFoundError(f"That player has no number {number} in this "
+                            f"Rumble.")
+
+    def history(self):
+        """Finished Rumbles (newest first) with scores, the same grouped by
+        event name, and all-time totals."""
+        finished = [r for r in self.data["rumbles"] if r["status"] == "finished"]
+        rows = []
+        for r in sorted(finished, key=lambda r: r["id"], reverse=True):
+            scores = scoring.rumble_scores(r)
+            rows.append({"id": r["id"], "event": r["event"], "label": r["label"],
+                         "created": r["created"], "entrants": r["entrants"],
+                         "scores": scores, "leader": scoring.leader(scores),
+                         "winner": r["winner"]})
+        return {"rumbles": rows,
+                "events": scoring.event_totals(self.data["rumbles"]),
+                "totals": scoring.all_time_totals(self.data["rumbles"])}
+
+    # ---------------------------------------------------------- players
+
+    def set_players(self, names):
+        """Set (or rename) the two players. Returns ``(names, saved)``."""
+        if not isinstance(names, (list, tuple)) or len(names) != 2:
+            raise GameError("Enter exactly two player names.")
+        cleaned = [clean_text(n, "Player name", MAX_PLAYER_NAME,
+                              allow_empty=False) for n in names]
+        if name_key(cleaned[0]) == name_key(cleaned[1]):
+            raise GameError("The two players need different names.")
+
+        def apply(data):
+            data["players"] = cleaned
+            return cleaned
+        return self._change(apply)
+
+    # ---------------------------------------------------------- rumbles
+
+    def create_rumble(self, event, entrants=DEFAULT_ENTRANTS, label=""):
+        """Create a Rumble in setup with freshly dealt numbers.
+
+        ``event`` (required) is the Royal Rumble being watched, e.g. "Royal
+        Rumble 1997"; history and stats are organized by it. ``label``
+        (optional, e.g. "Men's") tells apart Rumbles of the same event.
+        """
+        event = clean_event(event)
+        check_entrants(entrants)
+        label = clean_text(label, "Label", MAX_LABEL)
+
+        def apply(data):
+            if not data["players"]:
+                raise GameError("Enter the two player names first.")
+            if any(r["status"] != "finished" for r in data["rumbles"]):
+                raise GameError("Finish (or discard) the current Rumble "
+                                "before starting a new one.")
+            new_id = max((r["id"] for r in data["rumbles"]), default=0) + 1
+            r = {"id": new_id, "event": event, "label": label,
+                 "created": now_iso(),
+                 "entrants": entrants, "status": "setup", "winner": None,
+                 "wrestlers": dealt_wrestlers(entrants, self.rng)}
+            data["rumbles"].append(r)
+            return r
+        return self._change(apply)
+
+    def _in_status(self, r, *statuses, action):
+        if r["status"] not in statuses:
+            raise GameError(f"Can't {action}: this Rumble is {r['status']}.")
+
+    def update_rumble(self, rumble_id, entrants=None, label=None, event=None):
+        """Change the event name or label (any time, even when finished:
+        they don't change scores) or the entrant count (setup only; the
+        numbers are dealt again for the new range)."""
+        if entrants is not None:
+            check_entrants(entrants)
+        if label is not None:
+            label = clean_text(label, "Label", MAX_LABEL)
+        if event is not None:
+            event = clean_event(event)
+
+        def apply(data):
+            r = self._find(data, rumble_id)
+            if event is not None:
+                r["event"] = event
+            if label is not None:
+                r["label"] = label
+            if entrants is not None and entrants != r["entrants"]:
+                self._in_status(r, "setup",
+                                action="change the number of entrants")
+                r["entrants"] = entrants
+                r["wrestlers"] = dealt_wrestlers(entrants, self.rng)
+            return r
+        return self._change(apply)
+
+    def discard_rumble(self, rumble_id):
+        """Delete a Rumble that has not started yet."""
+        def apply(data):
+            r = self._find(data, rumble_id)
+            self._in_status(r, "setup", action="discard it")
+            data["rumbles"].remove(r)
+            return r
+        return self._change(apply)
+
+    def redeal(self, rumble_id):
+        def apply(data):
+            r = self._find(data, rumble_id)
+            self._in_status(r, "setup", action="re-deal the numbers")
+            r["wrestlers"] = dealt_wrestlers(r["entrants"], self.rng)
+            return r
+        return self._change(apply)
+
+    def start(self, rumble_id):
+        def apply(data):
+            r = self._find(data, rumble_id)
+            self._in_status(r, "setup", action="start it")
+            r["status"] = "live"
+            return r
+        return self._change(apply)
+
+    def finish(self, rumble_id):
+        def apply(data):
+            r = self._find(data, rumble_id)
+            self._in_status(r, "live", action="finish it")
+            if r["winner"] is None:
+                raise GameError("Tick the winner before finishing the Rumble.")
+            r["status"] = "finished"
+            return r
+        return self._change(apply)
+
+    def reopen(self, rumble_id):
+        def apply(data):
+            r = self._find(data, rumble_id)
+            self._in_status(r, "finished", action="reopen it")
+            if any(o["status"] != "finished" for o in data["rumbles"]):
+                raise GameError("Finish (or discard) the current Rumble "
+                                "before reopening another one.")
+            r["status"] = "live"
+            return r
+        return self._change(apply)
+
+    # -------------------------------------------------------- wrestlers
+
+    def update_wrestler(self, rumble_id, player, number, name=None,
+                        non_roster=None, final_four=None, winner=None):
+        """Change a wrestler's name and checkboxes (live Rumbles only).
+
+        Ticking winner also ticks final four, and final four can't be
+        cleared while winner is ticked. Only one winner per Rumble, and at
+        most four wrestlers in the final four.
+        """
+        if name is not None:
+            name = clean_text(name, "Wrestler name", MAX_WRESTLER_NAME)
+        for key, value in (("non_roster", non_roster),
+                           ("final_four", final_four), ("winner", winner)):
+            if value is not None and not isinstance(value, bool):
+                raise GameError(f"{key} must be true or false.")
+        if winner is True and final_four is False:
+            raise GameError("The winner is always in the final four.")
+
+        def apply(data):
+            r = self._find(data, rumble_id)
+            w = self._wrestler(r, player, number)
+            self._in_status(r, "live", action="change wrestlers")
+            if name is not None:
+                w["name"] = name
+            if non_roster is not None:
+                w["non_roster"] = non_roster
+            if winner is not None and winner != w["winner"]:
+                if winner:
+                    current = r["winner"]
+                    if current is not None:
+                        raise GameError(
+                            f"#{current['number']} is already the winner. "
+                            f"Untick that one first.")
+                    if not w["final_four"]:
+                        self._check_final_four_room(r)
+                    w["winner"] = w["final_four"] = True
+                    r["winner"] = {"player": player, "number": number}
+                else:
+                    w["winner"] = False
+                    r["winner"] = None
+            if final_four is not None and final_four != w["final_four"]:
+                if final_four:
+                    self._check_final_four_room(r)
+                elif w["winner"]:
+                    raise GameError("The winner is always in the final four. "
+                                    "Untick winner first.")
+                w["final_four"] = final_four
+            return w
+        return self._change(apply)
+
+    @staticmethod
+    def _check_final_four_room(r):
+        if sum(w["final_four"] for w in r["wrestlers"]) >= FINAL_FOUR_SIZE:
+            raise GameError(f"The final four already has {FINAL_FOUR_SIZE} "
+                            f"wrestlers. Untick one first.")
+
+    def eliminate(self, rumble_id, player, number, kind, delta):
+        """Add (+1) or take back (-1) one elimination.
+
+        ``kind`` "plain" is an elimination of anyone (1 point); "opponent"
+        is an elimination of the other player's wrestler, which counts as
+        an elimination too (2 points). Counts never go below zero, the
+        opponent count never exceeds the elimination count or the
+        ``NUMBERS_PER_PLAYER`` wrestlers the other player owns, and nobody
+        can eliminate more than ``entrants - 1`` wrestlers.
+        """
+        if kind not in ELIMINATION_KINDS:
+            raise GameError('kind must be "plain" or "opponent".')
+        if not _is_int(delta) or delta not in (1, -1):
+            raise GameError("delta must be +1 or -1.")
+
+        def apply(data):
+            r = self._find(data, rumble_id)
+            w = self._wrestler(r, player, number)
+            self._in_status(r, "live", action="change eliminations")
+            elims, opp = w["eliminations"], w["opponent_eliminations"]
+            if kind == "opponent":
+                opp += delta
+                elims += delta
+                if opp < 0:
+                    raise GameError("There is no elimination of the "
+                                    "opponent's wrestler to take back.")
+            else:
+                elims += delta
+                if delta < 0 and elims < opp:
+                    if elims < 0:
+                        raise GameError("There is no elimination to take back.")
+                    raise GameError(
+                        "All remaining eliminations are of the opponent's "
+                        "wrestlers. Use the minus on that counter instead.")
+            if opp > NUMBERS_PER_PLAYER:
+                raise GameError(
+                    f"The other player only has {NUMBERS_PER_PLAYER} "
+                    "wrestlers, so nobody can eliminate more of them.")
+            if elims > r["entrants"] - 1:
+                raise GameError(f"A wrestler can't eliminate more than "
+                                f"{r['entrants'] - 1} others.")
+            w["eliminations"], w["opponent_eliminations"] = elims, opp
+            return w
+        return self._change(apply)
