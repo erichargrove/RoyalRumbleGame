@@ -641,8 +641,7 @@ function playerPanels(r, readOnly) {
 }
 
 function renderLive(r) {
-  const canFinish = r.winner != null;
-  const winner = canFinish ? r.wrestlers.find((w) => w.winner) : null;
+  const winner = r.winner != null ? r.wrestlers.find((w) => w.winner) : null;
   return [
     h("section", { class: "card rumble-head" },
       h("div", { class: "head-main" },
@@ -654,8 +653,8 @@ function renderLive(r) {
         h("div", { class: "head-actions" },
           metaEditor(r, "event"),
           metaEditor(r, "label"),
-          h("button", { class: "btn primary big", type: "button", disabled: !canFinish,
-            title: canFinish ? "Save the final result" : "Tick the winner first",
+          h("button", { class: "btn primary big", type: "button",
+            title: "Save the final result",
             onclick: async () => {
               const out = await act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.");
               if (out) {
@@ -666,8 +665,8 @@ function renderLive(r) {
               }
             } },
           "🏁 Finish Rumble"),
-          canFinish ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
-            : h("small", { class: "muted" }, "Tick the winner to finish.")))),
+          winner ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
+            : h("small", { class: "muted" }, "No winner ticked: the Rumble winner isn't one of ours.")))),
     playerPanels(r, false),
   ];
 }

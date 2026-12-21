@@ -205,16 +205,22 @@ class LifecycleTest(GameTest):
         with self.assertRaises(GameError):
             self.g.start(r["id"])
 
-    def test_finish_needs_winner_and_live(self):
+    def test_finish_needs_live(self):
         r, _ = self.g.create_rumble(EVENT)
         with self.assertRaises(GameError):
             self.g.finish(r["id"])
         self.g.start(r["id"])
-        with self.assertRaises(GameError):
-            self.g.finish(r["id"])
         self.win(r)
         r, _ = self.g.finish(r["id"])
         self.assertEqual(r["status"], "finished")
+        self.assertIsNone(self.g.current())
+
+    def test_finish_without_winner(self):
+        # The Rumble may be won by a wrestler neither player holds.
+        r = self.live_rumble()
+        r, _ = self.g.finish(r["id"])
+        self.assertEqual(r["status"], "finished")
+        self.assertIsNone(r["winner"])
         self.assertIsNone(self.g.current())
 
     def test_finished_is_read_only_until_reopened(self):
@@ -504,7 +510,6 @@ class ValidationTest(unittest.TestCase):
             lambda d: r0(d).update(event="x" * 61),
             lambda d: r0(d).pop("event"),
             lambda d: r0(d).update(status="paused"),
-            lambda d: r0(d).update(status="finished"),  # no winner
             lambda d: r0(d).update(id=True),
             lambda d: r0(d)["wrestlers"].pop(),
             lambda d: w0(d).update(number=r0(d)["wrestlers"][1]["number"]),

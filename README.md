@@ -67,7 +67,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   type), the **+ Elimination** and **+ (opponent)'s wrestler** buttons with a
   **−** to take one back, and the Final four, Winner and Non-roster ticks.
   Hover over a wrestler's points to see where they come from. **Finish
-  Rumble** is enabled once a winner is ticked; it shows the final card with
+  Rumble** works with or without a winner ticked (the Rumble may be won by
+  a wrestler neither of you has); it shows the final card with
   the result (and a little confetti, unless your system asks for reduced
   motion).
 - **History** shows all-time totals per player (Rumbles won, total points,
@@ -125,7 +126,8 @@ mistake never leaves a stale total. All of it lives in
   more than the 5 wrestlers the other player owns.
 - Ticking winner also ticks final four; final four can't be unticked while
   winner is ticked. One winner per Rumble, at most four in the final four.
-- A Rumble can only be finished once it has a winner.
+- A Rumble can be finished without a winner: the winner tick is only for
+  the +10 bonus when one of your wrestlers wins.
 
 ## API
 
@@ -145,7 +147,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `PATCH /api/rumbles/{id}` | `{"event"?, "label"?, "entrants"?}`: event and label any time, entrants only in setup (re-deals) |
 | `DELETE /api/rumbles/{id}` | Discard a Rumble that is still in setup |
 | `POST /api/rumbles/{id}/redeal` | Deal new numbers (setup only) |
-| `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (needs a winner) → live again |
+| `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (winner optional) → live again |
 | `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |

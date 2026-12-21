@@ -20,7 +20,7 @@ Two players watch a Royal Rumble together. For each Rumble, the app deals each p
 | Co-eliminations | Each credited wrestler just gets its own tap, so each earns its points. Nothing special is needed. |
 | Eliminations by or of non-player wrestlers | Not tracked; players only tap for their own wrestlers. |
 | Final four | A "final four" checkbox per wrestler (+5 each). |
-| Winner | A "winner" checkbox per wrestler (+10). The winner is also a final-four wrestler, so a winner is worth 15 from those two bonuses. Setting a winner lets the Rumble be marked finished. Only one winner per Rumble. |
+| Winner | A "winner" checkbox per wrestler (+10). The winner is also a final-four wrestler, so a winner is worth 15 from those two bonuses. The winner is only a bonus: if neither player holds the winning wrestler, no winner is ticked and the Rumble can still be finished. Only one winner per Rumble. |
 | Non-roster bonus | +2 once per non-roster wrestler (flat, not per elimination). |
 | History | Every Rumble is saved. A history page lists past Rumbles with final scores, and shows all-time totals for the two players (Rumbles won, total points, average). |
 | Running it | Same stack as SaltyBet: Python + FastAPI backend, vanilla JS + CSS frontend, no build step, one command to start. Desktop web app only, used on one computer by both players (no phones, no LAN); listens on 127.0.0.1 only, like SaltyBet. Data in a JSON file. |
