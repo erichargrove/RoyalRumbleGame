@@ -152,6 +152,7 @@ class Session:
                 "max_player_name": rules.MAX_PLAYER_NAME,
                 "max_wrestler_name": rules.MAX_WRESTLER_NAME,
                 "max_label": rules.MAX_LABEL,
+                "max_event": rules.MAX_EVENT,
                 "final_four": rules.FINAL_FOUR_SIZE,
             },
             "points": {
@@ -175,11 +176,13 @@ class Players(Body):
 
 
 class NewRumble(Body):
+    event: StrictStr  # required, e.g. "Royal Rumble 1997"
     entrants: StrictInt = rules.DEFAULT_ENTRANTS
     label: StrictStr = ""
 
 
 class RumbleChange(Body):
+    event: StrictStr | None = None
     entrants: StrictInt | None = None
     label: StrictStr | None = None
 
@@ -346,7 +349,8 @@ def create_app(session: Session | None = None, data_file=None,
 
     @app.post("/api/rumbles")
     def create_rumble(body: NewRumble):
-        return change(None, lambda g: g.create_rumble(body.entrants, body.label))
+        return change(None, lambda g: g.create_rumble(
+            body.event, body.entrants, body.label))
 
     @app.get("/api/rumbles/{rumble_id}")
     def get_rumble(rumble_id: int):
@@ -357,7 +361,8 @@ def create_app(session: Session | None = None, data_file=None,
     @app.patch("/api/rumbles/{rumble_id}")
     def update_rumble(rumble_id: int, body: RumbleChange):
         return change(rumble_id, lambda g: g.update_rumble(
-            rumble_id, entrants=body.entrants, label=body.label))
+            rumble_id, entrants=body.entrants, label=body.label,
+            event=body.event))
 
     @app.delete("/api/rumbles/{rumble_id}")
     def discard_rumble(rumble_id: int):

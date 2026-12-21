@@ -15,6 +15,8 @@ from unittest import mock
 
 from royalrumble.game import Game
 
+EVENT = "Royal Rumble 1997"
+
 try:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="Using `httpx`")
@@ -73,6 +75,7 @@ class GameApiTest(ApiTest):
         self.ok(self.c.post("/api/players", json={"names": ["Eric", "Friend"]}))
 
     def create(self, **body):
+        body.setdefault("event", EVENT)
         return self.ok(self.c.post("/api/rumbles", json=body))["rumble"]
 
     def live(self, **body):
@@ -147,16 +150,18 @@ class PlayersApiTest(ApiTest):
 
     def test_rumble_needs_players(self):
         c = self.client()
-        self.assertIn("player names", self.error(c.post("/api/rumbles", json={})))
+        self.assertIn("player names", self.error(c.post("/api/rumbles",
+                                                     json={"event": EVENT})))
 
 
 class RumbleApiTest(GameApiTest):
 
     def test_create_defaults(self):
-        out = self.ok(self.c.post("/api/rumbles", json={}))
+        out = self.ok(self.c.post("/api/rumbles", json={"event": EVENT}))
         r = out["rumble"]
-        self.assertEqual((r["entrants"], r["label"], r["status"]),
-                         (30, "", "setup"))
+        self.assertEqual((r["event"], r["entrants"], r["label"], r["status"]),
+                         (EVENT, 30, "", "setup"))
+        self.assertEqual(self.disk()["rumbles"][0]["event"], EVENT)
         self.assertEqual(out["state"]["current"]["id"], r["id"])
         self.assertEqual(r["players"], ["Eric", "Friend"])
         self.assertEqual(r["scores"], [0, 0])
@@ -167,8 +172,61 @@ class RumbleApiTest(GameApiTest):
         for body in ({"entrants": 9}, {"entrants": 61}, {"entrants": "30"},
                      {"entrants": 30.5}, {"entrants": True},
                      {"label": "x" * 41}, {"label": 5}, {"other": 1}):
-            self.error(self.c.post("/api/rumbles", json=body))
+            self.error(self.c.post("/api/rumbles", json={"event": EVENT, **body}))
         self.assertEqual(self.disk()["rumbles"], [])
+
+    def test_event_is_required_and_cleaned(self):
+        for body in ({}, {"entrants": 30}, {"event": ""}, {"event": "   "},
+                     {"event": None}, {"event": 1997}, {"event": "x" * 61},
+                     {"event": "Royal\nRumble"}, {"event": "RR\u202e97"}):
+            detail = self.error(self.c.post("/api/rumbles", json=body))
+            self.assertTrue(detail, body)
+        self.assertEqual(self.disk()["rumbles"], [])
+        r = self.create(event="  Royal Rumble 1997  ", label="Men's")
+        self.assertEqual(r["event"], "Royal Rumble 1997")
+        out = self.ok(self.c.get("/api/state"))
+        self.assertEqual(out["current"]["event"], "Royal Rumble 1997")
+        self.assertEqual(out["limits"]["max_event"], 60)
+
+    def test_history_grouped_by_event(self):
+        for label, winner in (("Men's", 0), ("Women's", 1)):
+            r = self.live(label=label)
+            n = self.numbers(r, winner)[0]
+            self.ok(self.patch(r, winner, n, winner=True))
+            self.ok(self.elim(r, winner, n))
+            self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))
+        r = self.live(event="Royal Rumble 1998")
+        self.ok(self.patch(r, 0, self.numbers(r, 0)[0], winner=True))
+        self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))
+        h = self.ok(self.c.get("/api/history"))
+        self.assertEqual([(x["event"], x["label"]) for x in h["rumbles"]],
+                         [("Royal Rumble 1998", ""), (EVENT, "Women's"),
+                          (EVENT, "Men's")])
+        self.assertEqual(h["events"], [
+            {"event": "Royal Rumble 1998", "rumbles": [3], "points": [15, 0],
+             "won": [1, 0], "ties": 0},
+            {"event": EVENT, "rumbles": [2, 1], "points": [16, 16],
+             "won": [1, 1], "ties": 0},
+        ])
+
+    def test_event_editable_even_when_finished(self):
+        r = self.live()
+        url = f"/api/rumbles/{r['id']}"
+        out = self.ok(self.c.patch(url, json={"event": "RR '97"}))
+        self.assertEqual(out["rumble"]["event"], "RR '97")
+        self.error(self.c.patch(url, json={"event": ""}))
+        self.error(self.c.patch(url, json={"event": 97}))
+        n = self.numbers(r, 0)[0]
+        self.ok(self.patch(r, 0, n, winner=True))
+        self.ok(self.c.post(url + "/finish"))
+        out = self.ok(self.c.patch(url, json={"event": "Royal Rumble 1997",
+                                              "label": "Men's"}))
+        self.assertEqual((out["rumble"]["event"], out["rumble"]["label"]),
+                         ("Royal Rumble 1997", "Men's"))
+        self.assertEqual(out["rumble"]["status"], "finished")
+        h = self.ok(self.c.get("/api/history"))
+        self.assertEqual(h["rumbles"][0]["event"], "Royal Rumble 1997")
+        self.assertEqual(h["events"][0]["event"], "Royal Rumble 1997")
 
     def test_numbers_unique_and_in_range(self):
         r = self.create(entrants=12, label="Women's")
@@ -204,7 +262,8 @@ class RumbleApiTest(GameApiTest):
     def test_one_unfinished_rumble(self):
         self.create()
         self.assertIn("current Rumble",
-                      self.error(self.c.post("/api/rumbles", json={})))
+                      self.error(self.c.post("/api/rumbles",
+                                             json={"event": EVENT})))
 
     def test_discard_setup_only(self):
         r = self.create()
@@ -379,12 +438,13 @@ class LocalOnlyTest(GameApiTest):
                {"sec-fetch-site": "cross-site"},
                {"sec-fetch-site": "same-site"})
         for headers in bad:
-            r = self.c.post("/api/rumbles", json={}, headers=headers)
+            r = self.c.post("/api/rumbles", json={"event": EVENT},
+                            headers=headers)
             self.assertEqual(r.status_code, 403, headers)
             self.assertEqual(r.headers["x-frame-options"], "DENY")
         self.assertEqual(self.disk()["rumbles"], [])
         # The app's own page is fine.
-        self.ok(self.c.post("/api/rumbles", json={},
+        self.ok(self.c.post("/api/rumbles", json={"event": EVENT},
                             headers={"origin": "http://127.0.0.1",
                                      "sec-fetch-site": "same-origin"}))
 

@@ -60,15 +60,15 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | --- | --- |
 | `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file |
 | `POST /api/players` | `{"names": [a, b]}`: set or rename the two players |
-| `POST /api/rumbles` | `{"entrants": 30, "label": ""}`: create a Rumble and deal the numbers |
+| `POST /api/rumbles` | `{"event": "Royal Rumble 1997", "entrants": 30, "label": ""}`: create a Rumble and deal the numbers (`event` required, the others optional) |
 | `GET /api/rumbles/{id}` | One Rumble with its points |
-| `PATCH /api/rumbles/{id}` | `{"entrants"?, "label"?}`: entrants only in setup (re-deals), label until finished |
+| `PATCH /api/rumbles/{id}` | `{"event"?, "label"?, "entrants"?}`: event and label any time, entrants only in setup (re-deals) |
 | `DELETE /api/rumbles/{id}` | Discard a Rumble that is still in setup |
 | `POST /api/rumbles/{id}/redeal` | Deal new numbers (setup only) |
 | `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (needs a winner) → live again |
 | `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
-| `GET /api/history` | Finished Rumbles with scores, newest first, plus all-time totals |
+| `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
