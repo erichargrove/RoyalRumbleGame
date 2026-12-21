@@ -5,12 +5,46 @@ dealt 5 random entry numbers, types in the wrestler behind each one as they
 enter, and taps counters as eliminations happen. The app does the scoring and
 keeps a history of every Rumble with all-time totals.
 
-The spec is [PLAN.md](PLAN.md). This is being built in steps; so far there is
-the core (scoring, data model, dealing and the data file), the HTTP API and
-the screens. The one-command launcher comes in the next step; until then,
-start it with uvicorn (see Development).
+The spec is [PLAN.md](PLAN.md). It runs on your own computer as a small local
+web app (Python + FastAPI, plain JavaScript and CSS) and opens in your browser.
 
 ![The live screen](docs/screenshots/live.png)
+
+## Setup and running
+
+Needs Python 3.11 or newer.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e .          # Windows: .venv\Scripts\pip install -e .
+.venv/bin/royalrumble               # Windows: .venv\Scripts\royalrumble
+```
+
+(or `.venv/bin/python -m royalrumble`). This starts a local server on
+`127.0.0.1` (port 8766, next to SaltyBet's 8765) and opens the game in your
+default browser. Stop it with the **Quit** button at the top of the page (it
+asks first) or Ctrl+C in the terminal. Everything is saved as you go.
+
+Options:
+
+- `--no-browser`: don't open a browser; open the printed URL yourself.
+- `--port N`: use another port (1 to 65535, or 0 for any free port). If the
+  port is taken, a free one is picked and printed.
+
+Only one copy can use a data file at a time: the running server holds
+`royalrumble.json.lock` until it stops. Starting the game again while it runs
+just opens the running copy in the browser (it notes where it listens in
+`royalrumble.json.url`, so this works even if it had to pick another port). If
+another copy holds the lock in some other way, the page says so and offers
+**Try again** once that copy is closed (once it works, this copy notes where
+it listens too).
+
+The server only listens on this computer (`127.0.0.1`), refuses requests for
+other host names and writes sent from other web pages, and can't be shown in a
+frame by other sites. There is no phone or network access.
+
+Without a console (for example started with `pythonw`), messages go to
+`royalrumble.log` next to the data file, trimmed when it gets over about 1 MB.
 
 ## Screens
 
@@ -143,21 +177,17 @@ way as SaltyBet's:
 
 ## Development
 
-Needs Python 3.11 or newer.
-
 ```sh
-python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m unittest discover tests
 ```
 
-To try the page before the launcher exists:
+The tests only ever use temporary folders, never your real data file. They
+run on Linux and Windows with Python 3.11 and 3.13 in GitHub Actions.
+
+To try changes without touching your real data, point the app at a scratch
+file:
 
 ```sh
-ROYALRUMBLE_DATA_FILE=/tmp/rumble-test.json \
-  .venv/bin/uvicorn --factory royalrumble.app:create_app --host 127.0.0.1 --port 8765
+ROYALRUMBLE_DATA_FILE=/tmp/rumble-test.json .venv/bin/royalrumble
 ```
-
-then open <http://127.0.0.1:8765/>.
-
-The tests only ever use temporary folders, never your real data file.

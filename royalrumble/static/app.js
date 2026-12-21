@@ -800,6 +800,7 @@ async function quit() {
   document.getElementById("banners").replaceChildren();
   document.getElementById("tabs").hidden = true;
   document.getElementById("quit").hidden = true;
+  document.getElementById("save-pill").hidden = true;
   document.getElementById("app").replaceChildren(h("section", { class: "card blocked" },
     h("div", { class: "blocked-icon", "aria-hidden": "true" }, "👋"),
     h("h2", {}, "Royal Rumble Game has stopped"),
