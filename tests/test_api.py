@@ -116,6 +116,7 @@ class StateTest(ApiTest):
         self.assertEqual(s["limits"]["default_entrants"], 30)
         self.assertEqual(s["points"]["winner"], 10)
         self.assertEqual(s["totals"]["rumbles"], 0)
+        self.assertEqual(s["last_event"], "")
         self.assertFalse(os.path.exists(self.path))  # nothing saved yet
 
     def test_health(self):
@@ -202,6 +203,7 @@ class RumbleApiTest(GameApiTest):
         out = self.ok(self.c.get("/api/state"))
         self.assertEqual(out["current"]["event"], "Royal Rumble 1997")
         self.assertEqual(out["limits"]["max_event"], 60)
+        self.assertEqual(out["last_event"], "Royal Rumble 1997")
 
     def test_history_grouped_by_event(self):
         for label, winner in (("Men's", 0), ("Women's", 1)):

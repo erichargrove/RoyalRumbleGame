@@ -133,9 +133,12 @@ class Session:
 
     def snapshot(self):
         g = self.game
-        players, current, totals = [], None, None
+        players, current, totals, last_event = [], None, None, ""
         if g is not None:
             players = g.players
+            if g.rumbles():
+                # Offered on Home, e.g. for the other Rumble of that event.
+                last_event = max(g.rumbles(), key=lambda r: r["id"])["event"]
             r = g.current()
             current = rumble_view(r, players) if r else None
             totals = scoring.all_time_totals(g.rumbles())
@@ -146,6 +149,7 @@ class Session:
             "players": players,
             "current": current,
             "totals": totals,
+            "last_event": last_event,
             "limits": {
                 "min_entrants": rules.MIN_ENTRANTS,
                 "max_entrants": rules.MAX_ENTRANTS,

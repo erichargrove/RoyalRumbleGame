@@ -83,9 +83,9 @@ const ui = {
   names: {},                    // "player:number" -> wrestler name being typed
   nameTimers: {},
   playerDraft: null,            // [a, b] while the player names form is open
-  newRumble: { entrants: null, label: "" },
+  newRumble: { event: "", entrants: null, label: "" },
   setupEntrants: null,          // entrant count typed on the Setup screen
-  labelDraft: null,             // label typed on Setup/Live
+  meta: {},                     // "id:event" / "id:label" -> text being typed
   confirm: null,                // "discard" | "start-over" | "quit" | "reopen"
   dismissed: new Set(),
   stopped: false,
@@ -132,7 +132,6 @@ function setState(state) {
   ui.historyStale = true;
   const r = S.current;
   if (!r || r.status !== "setup") ui.setupEntrants = null;
-  if (!r) ui.labelDraft = null;
   // Forget typed names that are saved now (or whose Rumble is gone).
   for (const key of Object.keys(ui.names)) {
     const w = r && r.wrestlers.find((x) => wkey(x) === key);
@@ -359,14 +358,28 @@ function renderHome() {
       flash(`The number of entrants must be a whole number from ${lim.min_entrants} to ${lim.max_entrants}.`, "error");
       return;
     }
-    const out = await act("POST", "/api/rumbles", { entrants: n, label: nr.label.trim() }, "Numbers dealt!");
-    if (out) { ui.newRumble = { entrants: null, label: "" }; render(); }
+    if (!nr.event.trim()) {
+      flash("Please enter the event name, e.g. Royal Rumble 1997.", "error");
+      return;
+    }
+    const out = await act("POST", "/api/rumbles", { event: nr.event.trim(), entrants: n, label: nr.label.trim() }, "Numbers dealt!");
+    if (out) { ui.newRumble = { event: "", entrants: null, label: "" }; render(); }
   };
   const t = S.totals;
   return [
     h("section", { class: "card new-rumble" },
       h("div", { class: "card-head" }, h("h2", {}, "New Rumble")),
       h("form", { class: "new-form", onsubmit: create },
+        h("div", { class: "field" },
+          h("span", {}, "Event"),
+          h("div", { class: "entrants-row" },
+            h("input", { type: "text", class: "event-input", value: nr.event, maxlength: lim.max_event, required: true,
+              "data-key": "new-event", placeholder: `e.g. Royal Rumble ${new Date().getFullYear()}`, autocomplete: "off",
+              "aria-label": "Event name", oninput: (e) => { nr.event = e.target.value; render(); } }),
+            S.last_event && nr.event.trim() !== S.last_event ? h("button", {
+              type: "button", class: "chip", title: "Same event as the last Rumble (e.g. its other Rumble)",
+              onclick: () => { nr.event = S.last_event; render(); } }, `Same as last: ${S.last_event}`) : null),
+          h("small", { class: "muted" }, "The Royal Rumble you are watching. History and stats are organized by it.")),
         h("div", { class: "field" },
           h("span", {}, "Entrants"),
           h("div", { class: "entrants-row" },
@@ -402,23 +415,45 @@ function renderHome() {
 
 // -------------------------------------------------------------------- setup
 
-function labelEditor(r) {
-  const max = S.limits.max_label;
-  const value = ui.labelDraft ?? r.label;
+/** An inline editor for a Rumble's event name or label; saves on Enter or
+ *  when the field is left. ``after`` runs once the change is saved. */
+function metaEditor(r, field, after) {
+  const event = field === "event";
+  const key = `${r.id}:${field}`;
   const save = () => {
-    const label = (ui.labelDraft ?? r.label).trim();
-    if (label === r.label) { ui.labelDraft = null; return; }
-    act("PATCH", rumbleUrl(r), { label }, "Label saved.").then(() => { ui.labelDraft = null; render(); });
+    if (!(key in ui.meta)) return;
+    const value = ui.meta[key].trim();
+    if (value === r[field]) { delete ui.meta[key]; render(); return; }
+    if (event && !value) {
+      flash("The event name can't be empty.", "error");
+      delete ui.meta[key];
+      render();
+      return;
+    }
+    act("PATCH", rumbleUrl(r), { [field]: value }, event ? "Event name saved." : "Label saved.").then((out) => {
+      delete ui.meta[key];
+      render();
+      if (out && after) after();
+    });
   };
-  return h("input", { type: "text", class: "label-input", value, maxlength: max, placeholder: "Label (e.g. Men's)",
-    "aria-label": "Rumble label", "data-key": "label", autocomplete: "off",
-    oninput: (e) => { ui.labelDraft = e.target.value; },
-    onchange: save,
-    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } } });
+  return h("label", { class: `meta-field ${field}` },
+    h("span", { class: "muted" }, event ? "Event" : "Label"),
+    h("input", { type: "text", class: `${field}-input`, value: ui.meta[key] ?? r[field],
+      maxlength: event ? S.limits.max_event : S.limits.max_label,
+      placeholder: event ? "Royal Rumble 1997" : "e.g. Men's (optional)",
+      "aria-label": event ? "Event name" : "Rumble label", "data-key": `meta:${key}`, autocomplete: "off",
+      oninput: (e) => { ui.meta[key] = e.target.value; },
+      onchange: save,
+      onkeydown: (e) => {
+        if (e.key === "Enter") { e.preventDefault(); e.target.blur(); }
+        else if (e.key === "Escape") { delete ui.meta[key]; render(); }
+      } }));
 }
 
 function rumbleTitle(r) {
-  return r.label ? `${r.label} Rumble` : `Rumble #${r.id}`;
+  return h("div", { class: "title-block" },
+    h("h2", { class: "rumble-title" }, r.event),
+    r.label ? h("span", { class: "label-tag" }, r.label) : null);
 }
 
 function renderSetup(r) {
@@ -441,9 +476,10 @@ function renderSetup(r) {
       h("div", { class: "head-main" },
         h("div", {},
           h("div", { class: "status-tag setup" }, "Setup"),
-          h("h2", { class: "rumble-title" }, rumbleTitle(r))),
+          rumbleTitle(r)),
         h("div", { class: "head-fields" },
-          labelEditor(r),
+          metaEditor(r, "event"),
+          metaEditor(r, "label"),
           h("label", { class: "inline-field" }, h("span", { class: "muted" }, "Entrants"),
             h("input", { type: "number", class: "entrants", min: lim.min_entrants, max: lim.max_entrants, step: 1,
               value: entrants, "data-key": "setup-entrants", "aria-label": "Number of entrants",
@@ -579,11 +615,12 @@ function renderLive(r) {
       h("div", { class: "head-main" },
         h("div", {},
           h("div", { class: "status-tag live" }, "● Live"),
-          h("h2", { class: "rumble-title" }, rumbleTitle(r)),
+          rumbleTitle(r),
           h("div", { class: "muted small-text" }, `${r.entrants} entrants`)),
         scoreboard(r),
         h("div", { class: "head-actions" },
-          labelEditor(r),
+          metaEditor(r, "event"),
+          metaEditor(r, "label"),
           h("button", { class: "btn primary big", type: "button", disabled: !canFinish,
             title: canFinish ? "Save the final result" : "Tick the winner first",
             onclick: () => act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.") },
@@ -620,27 +657,43 @@ function renderHistory() {
             stat("Rumble winners", s.rumble_winners, "Times their wrestler won the Rumble")));
       })),
     t.ties ? h("p", { class: "muted hint" }, `${plural(t.ties, "tie")} (counted for neither).`) : null);
-  const rows = hist.rumbles.map((r) => {
+  const byId = new Map(hist.rumbles.map((r) => [r.id, r]));
+  const rumbleRow = (r) => {
     const winnerName = r.winner ? `#${r.winner.number}${r.winner_name ? ` ${r.winner_name}` : ""}` : "";
     return h("tr", { class: "row-link", tabindex: 0, "data-rumble": r.id,
       onclick: () => go(`#history/${r.id}`),
       onkeydown: (e) => { if (e.key === "Enter") go(`#history/${r.id}`); } },
+      h("td", { class: "rumble-cell" }, r.label || h("span", { class: "muted" }, "Rumble")),
       h("td", {}, fmtDate(r.created)),
-      h("td", {}, r.label || h("span", { class: "muted" }, `Rumble #${r.id}`)),
       h("td", { class: "num" }, String(r.entrants)),
       h("td", { class: `num${r.leader === 0 ? " win" : ""}` }, String(r.scores[0])),
       h("td", { class: `num${r.leader === 1 ? " win" : ""}` }, String(r.scores[1])),
       h("td", {}, r.leader == null ? "Tie" : players[r.leader]),
       h("td", {}, r.winner ? `${winnerName} (${players[r.winner.player]})` : ""));
+  };
+  // Events are the main identifier: each with both players' points for the
+  // whole event, then its Rumbles (e.g. the men's and the women's).
+  const groups = hist.events.map((ev) => {
+    const lead = ev.points[0] === ev.points[1] ? null : ev.points[0] > ev.points[1] ? 0 : 1;
+    return h("tbody", { class: "event-group", "data-event": ev.event },
+      h("tr", { class: "event-row" },
+        h("th", { colspan: 3, scope: "rowgroup" },
+          h("span", { class: "event-name" }, ev.event),
+          ev.rumbles.length > 1 ? h("span", { class: "muted event-count" }, ` · ${plural(ev.rumbles.length, "Rumble")}`) : null),
+        h("td", { class: `num event-points${lead === 0 ? " win" : ""}` }, String(ev.points[0])),
+        h("td", { class: `num event-points${lead === 1 ? " win" : ""}` }, String(ev.points[1])),
+        h("td", { class: "event-lead" }, lead == null ? "Even" : `${players[lead]} +${Math.abs(ev.points[0] - ev.points[1])}`),
+        h("td", {})),
+      ev.rumbles.map((id) => byId.get(id)).filter(Boolean).map(rumbleRow));
   });
   const list = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "Past Rumbles")),
-    rows.length ? h("table", { class: "history-table" },
+    h("div", { class: "card-head" }, h("h2", {}, "By event")),
+    groups.length ? h("table", { class: "history-table" },
       h("thead", {}, h("tr", {},
-        h("th", {}, "Date"), h("th", {}, "Rumble"), h("th", { class: "num" }, "Entrants"),
+        h("th", {}, "Event / Rumble"), h("th", {}, "Date"), h("th", { class: "num" }, "Entrants"),
         h("th", { class: "num" }, players[0]), h("th", { class: "num" }, players[1]),
         h("th", {}, "Won by"), h("th", {}, "Rumble winner"))),
-      h("tbody", {}, rows))
+      groups)
       : h("p", { class: "muted" }, "No finished Rumbles yet. Finish one and it shows up here."));
   return [stats, list];
 }
@@ -675,10 +728,13 @@ function renderHistoryDetail() {
       h("div", { class: "head-main" },
         h("div", {},
           back,
-          h("h2", { class: "rumble-title" }, rumbleTitle(r)),
+          rumbleTitle(r),
           h("div", { class: "muted small-text" }, `${fmtDate(r.created)} · ${r.entrants} entrants · ${r.status}`)),
         scoreboard(r),
-        h("div", { class: "head-actions" }, reopenUi))),
+        h("div", { class: "head-actions" },
+          r.status === "finished" ? metaEditor(r, "event") : null,
+          r.status === "finished" ? metaEditor(r, "label") : null,
+          reopenUi))),
     playerPanels(r, true),
   ];
 }

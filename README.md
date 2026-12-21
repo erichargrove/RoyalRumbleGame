@@ -20,21 +20,27 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
 
 - **First run** asks for the two player names. They can be renamed later on
   the Home screen.
-- **Home** starts a new Rumble: entrant count (10 to 60, with 20/30/40
-  shortcuts) and an optional label (Men's, Women's or anything else).
+- **Home** starts a new Rumble: the event name (required, e.g. "Royal Rumble
+  1997"; a "Same as last" shortcut fills in the previous one for the other
+  Rumble of that night), the entrant count (10 to 60, with 20/30/40 shortcuts)
+  and an optional label (Men's, Women's or anything else).
 - **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
   change the entrant count (deals again), or discard. **Start Rumble** locks
   the numbers.
-- **Live** has a panel per player with the running total, and a card per
+- **Live** shows the event name and label (both editable at the top) and has
+  a panel per player with the running total, and a card per
   wrestler: entry number, name (type it when they come out; it saves as you
   type), the **+ Elimination** and **+ (opponent)'s wrestler** buttons with a
   **−** to take one back, and the Final four, Winner and Non-roster ticks.
   Hover over a wrestler's points to see where they come from. **Finish
   Rumble** is enabled once a winner is ticked.
 - **History** shows all-time totals per player (Rumbles won, total points,
-  average, and how often their wrestler won the Rumble) and every finished
-  Rumble. Click one to see its final card, read-only; **Reopen…** makes it
-  live again to fix a mistake.
+  average, and how often their wrestler won the Rumble), then the finished
+  Rumbles grouped by event: each event with both players' points for it (and
+  who is ahead), then each of its Rumbles (e.g. Men's and Women's) with their
+  scores. Click one to see its final card, read-only; its event name and
+  label can still be corrected there, and **Reopen…** makes it live again to
+  fix a mistake.
 
 Clicks are sent one at a time in order, so quick taps on a counter all count.
 If the data file can't be loaded, or another copy of the app is already using

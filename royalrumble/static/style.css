@@ -183,7 +183,14 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .status-tag.setup { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .head-fields, .head-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .head-actions { flex-direction: column; align-items: flex-end; gap: 6px; }
-.label-input { width: 220px; }
+.title-block { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.label-tag { font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-2) 18%, var(--surface-2)); color: var(--text); }
+.meta-field { display: flex; align-items: center; gap: 8px; }
+.meta-field > span { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; min-width: 42px; text-align: right; }
+.event-input { width: 230px; }
+.label-input { width: 230px; }
+.new-form .event-input { flex: 1; width: auto; font-size: 16px; }
 .rumble-head > p { margin-top: 10px; }
 
 .scoreboard { display: flex; align-items: center; gap: 14px; flex: 1; justify-content: center; position: relative; }
@@ -267,6 +274,13 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .history-table td { padding: 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .history-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .history-table td.win { font-weight: 800; color: var(--gold); }
+.history-table .event-row th { text-align: left; padding: 16px 10px 8px; font-size: 17px; text-transform: none; letter-spacing: 0;
+  color: var(--text); border-bottom: 1px solid var(--border); }
+.history-table .event-row td { padding: 16px 10px 8px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 17px; }
+.history-table .event-row td.event-lead { font-size: 14px; color: var(--muted); }
+.event-name { font-weight: 800; }
+.event-count { font-weight: 600; font-size: 13px; }
+.history-table .rumble-cell { padding-left: 26px; }
 .row-link { cursor: pointer; }
 .row-link:hover { background: var(--surface-2); }
 
