@@ -1,0 +1,14 @@
+# Data files the app writes (and their sidecars). Tests use temp folders only.
+*.json
+*.json.*
+
+__pycache__/
+*.pyc
+
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Screenshots from local UI checks.
+screenshots/

@@ -1,0 +1,111 @@
+# Royal Rumble Game: plan
+
+Status: plan agreed with Eric on 2026-12-21. Nothing is built yet. Written by the Planner bot; hand to a builder when ready.
+
+## What it is
+
+Two players watch a Royal Rumble together. For each Rumble, the app deals each player 5 random, different entry numbers. While watching, they type in the wrestler behind each number and tap counters as things happen. The app does all the scoring and keeps a history of every Rumble plus all-time totals.
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| Players | Exactly two. Names set once (stored), reused each Rumble. |
+| Entrants per Rumble | Configurable when creating a Rumble, default 30 (20, 40 or any whole number from 10 to 60). Men's and women's Rumbles are simply separate Rumbles; an optional label (e.g. "Men's") is stored with each. |
+| Dealing numbers | 5 unique numbers per player, drawn from 1..N with no overlap between players. Numbers can be re-dealt until the Rumble is started. |
+| Unassigned numbers | Not tracked at all. The app only tracks the 10 wrestlers the players own. |
+| Wrestler name | Typed live per number (name field next to each number), plus a "non-roster" checkbox (celebrity, announce team, etc.). |
+| Eliminations | A tally per wrestler, no victims recorded. Two buttons per wrestler: "+ Elimination" (+1 point) and "+ Elimination of opponent's wrestler" (counts as an elimination AND adds the extra point, so +2). A minus button next to each counter fixes mistakes. |
+| Co-eliminations | Each credited wrestler just gets its own tap, so each earns its points. Nothing special is needed. |
+| Eliminations by or of non-player wrestlers | Not tracked; players only tap for their own wrestlers. |
+| Final four | A "final four" checkbox per wrestler (+5 each). |
+| Winner | A "winner" checkbox per wrestler (+10). The winner is also a final-four wrestler, so a winner is worth 15 from those two bonuses. Setting a winner lets the Rumble be marked finished. Only one winner per Rumble. |
+| Non-roster bonus | +2 once per non-roster wrestler (flat, not per elimination). |
+| History | Every Rumble is saved. A history page lists past Rumbles with final scores, and shows all-time totals for the two players (Rumbles won, total points, average). |
+| Running it | Same stack as SaltyBet: Python + FastAPI backend, vanilla JS + CSS frontend, no build step, one command to start. Desktop web app only, used on one computer by both players (no phones, no LAN); listens on 127.0.0.1 only, like SaltyBet. Data in a JSON file. |
+| Themes | Same theme set and switcher as SaltyBet and ServerDash (Nord, Catppuccin, Gruvbox, Dracula, Tokyo Night). |
+
+## Scoring (the single source of truth)
+
+For one player in one Rumble:
+
+- +1 per elimination by one of their wrestlers
+- +1 extra per elimination of the other player's wrestler (so those eliminations are worth 2 in total)
+- +5 per wrestler in the final four
+- +10 if their wrestler wins the Rumble (that wrestler also has the +5, total 15)
+- +2 once per non-roster wrestler
+
+Worked example: wrestler A has 3 eliminations, one of them of the opponent's wrestler, and is in the final four: 3 + 1 + 5 = 9. If A also wins: 9 + 10 = 19. If A is a celebrity: add 2.
+
+The app derives "elimination of opponent" points from its own counter, so the total is `eliminations + opponent_eliminations`, with `opponent_eliminations <= eliminations`.
+
+## Data model (JSON file)
+
+```
+{
+  "players": ["Eric", "Friend"],
+  "rumbles": [
+    {
+      "id": 1,
+      "label": "Men's",
+      "created": "2026-01-31T01:00:00Z",
+      "entrants": 30,
+      "status": "setup" | "live" | "finished",
+      "winner": null | {"player": 0, "number": 17},
+      "wrestlers": [
+        {
+          "player": 0,
+          "number": 4,
+          "name": "",
+          "non_roster": false,
+          "eliminations": 0,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+Scores are always computed from this data and never stored, so fixing a mistake never leaves a stale total. The JSON file uses the same safety rules as SaltyBet: atomic save, `.bak` backup, corrupt-file copy, and a lock file so only one copy runs.
+
+## Screens
+
+1. **Home**: start a new Rumble (entrant count, optional label), continue the live one, link to history. First run asks for the two player names.
+2. **Setup**: shows each player's 5 dealt numbers, with a "Re-deal" button. "Start Rumble" locks the numbers.
+3. **Live**: two player panels side by side with a running total each. Each wrestler card shows its number, name field, non-roster checkbox, the two plus buttons with minus buttons and counts, final-four and winner checkboxes, and its points. Layout is designed for a desktop browser window; large, easy-to-click buttons.
+4. **History**: past Rumbles and all-time totals; open one to see its final card (read-only unless "reopen" is pressed).
+
+## API (FastAPI)
+
+- `GET /api/state`: players, current Rumble, history summary.
+- `POST /api/players`: set the two player names.
+- `POST /api/rumbles`: create (entrants, label), dealing numbers.
+- `POST /api/rumbles/{id}/redeal`: only while status is `setup`.
+- `POST /api/rumbles/{id}/start`, `.../finish`, `.../reopen`.
+- `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}`: name, non_roster, final_four, winner.
+- `POST .../eliminations` with `{kind: "plain" | "opponent", delta: +1 | -1}`; the backend refuses to go below zero or to let `opponent_eliminations` exceed `eliminations`.
+- `GET /api/history`: past Rumbles and all-time totals.
+- All scoring lives in one Python module with unit tests; the routes stay thin.
+
+## Phases (suggested PRs)
+
+1. **Core and tests**: scoring module, data model, JSON storage with the SaltyBet safety rules, dealing logic (unique, no overlap, reproducible with a seeded RNG for tests).
+2. **API**: routes above plus API tests (validation, undo bounds, one winner, winner implies final four, re-deal only in setup).
+3. **Frontend**: Home, Setup, Live and History screens, themes, desktop layout (no phone layout needed).
+4. **Launch**: one command to start the local server and open the browser (as SaltyBet does), README.
+5. **Polish** (optional): reopen/finished flow, export history, small celebration for the winner.
+
+## Things to settle while building
+
+- **Local only.** Reuse SaltyBet's localhost-only protections (127.0.0.1 binding, host and cross-site write checks, single-instance lock, a second launch just opens the running copy).
+- **Winner implies final four.** Setting winner should automatically tick final four; clearing final four should refuse while winner is set.
+- **Entry number range** follows the entrant count; numbers must stay within it, and changing the count is only allowed in setup.
+- **Counters use +1/-1 steps** (not "set to"), so a double-click or a quick correction never overwrites a count.
+- **Python version.** Match SaltyBet (3.11+).
+
+## Out of scope for now
+
+Recording who eliminated whom, tracking non-player wrestlers or unassigned numbers, more than two players, accounts or logins, phone or LAN access, automatic wrestler lookups, and internet hosting.
