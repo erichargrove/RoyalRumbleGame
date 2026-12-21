@@ -5,4 +5,72 @@ dealt 5 random entry numbers, types in the wrestler behind each one as they
 enter, and taps counters as eliminations happen. The app does the scoring and
 keeps a history of every Rumble with all-time totals.
 
-Nothing is built yet; see [PLAN.md](PLAN.md) for the spec.
+The spec is [PLAN.md](PLAN.md). This is being built in steps; so far there is
+the core (scoring, data model, dealing and the data file). The web app comes
+in later steps.
+
+## Scoring
+
+For one player in one Rumble:
+
+| What | Points |
+| --- | --- |
+| Elimination by one of their wrestlers | +1 |
+| Elimination of the other player's wrestler | +1 extra (2 in total) |
+| Wrestler in the final four | +5 |
+| Their wrestler wins | +10 (the winner is also in the final four: 15) |
+| Non-roster wrestler (celebrity, announce team...) | +2, once |
+
+Scores are always worked out from the saved data and never stored, so fixing a
+mistake never leaves a stale total. All of it lives in
+[`royalrumble/scoring.py`](royalrumble/scoring.py).
+
+## Rules the app enforces
+
+- Exactly two players, with different names (up to 30 characters).
+- A Rumble has 10 to 60 entrants (default 30). Each player gets 5 different
+  numbers from 1 to that count, never the same number as the other player.
+  Numbers can be re-dealt, and the entrant count changed, only before the
+  Rumble starts.
+- Only one Rumble is in setup or live at a time.
+- Wrestlers can only be edited while the Rumble is live. A finished Rumble is
+  read-only until it is reopened.
+- Eliminations go up and down one at a time. A counter never goes below zero,
+  eliminations of the opponent's wrestlers are always counted in the
+  eliminations too, and no wrestler eliminates more than `entrants - 1`.
+- Ticking winner also ticks final four; final four can't be unticked while
+  winner is ticked. One winner per Rumble, at most four in the final four.
+- A Rumble can only be finished once it has a winner.
+
+## Data storage
+
+Everything is in one JSON file:
+
+- Linux: `~/.local/share/royalrumble/royalrumble.json` (or under
+  `$XDG_DATA_HOME`)
+- macOS: `~/Library/Application Support/RoyalRumbleGame/royalrumble.json`
+- Windows: `%APPDATA%\RoyalRumbleGame\royalrumble.json`
+
+Set `ROYALRUMBLE_DATA_FILE` to use another file. The file is handled the same
+way as SaltyBet's:
+
+- Saves are atomic (temp file, fsync, rename) and the previous version is kept
+  as `royalrumble.json.bak`.
+- A file that can't be read or fails validation is copied to
+  `royalrumble.json.corrupt-<timestamp>` and nothing is saved until you choose
+  to start over (only offered once that copy exists).
+- A symlinked data file is written through, keeping the link; an existing
+  file keeps its permissions.
+- `royalrumble.json.lock` makes sure only one copy of the app uses the file.
+
+## Development
+
+Needs Python 3.11 or newer.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m unittest discover tests
+```
+
+The tests only ever use temporary folders, never your real data file.

@@ -1,0 +1,475 @@
+"""Game rules: dealing, Rumble lifecycle, wrestler edits, data validation.
+
+Every test works in a fresh temporary directory, never on a real data file.
+"""
+
+import copy
+import json
+import os
+import random
+import shutil
+import tempfile
+import unittest
+
+from royalrumble import game as G
+from royalrumble.game import Game, GameError, NotFoundError
+
+
+class DealTest(unittest.TestCase):
+
+    def test_five_unique_each_no_overlap_in_range(self):
+        rng = random.Random(1)
+        for entrants in (10, 20, 30, 40, 60):
+            for _ in range(200):
+                a, b = G.deal(entrants, rng)
+                self.assertEqual(len(a), 5)
+                self.assertEqual(len(b), 5)
+                self.assertEqual(len(set(a) | set(b)), 10)
+                self.assertTrue(all(1 <= n <= entrants for n in a + b))
+                self.assertEqual(a, sorted(a))
+                self.assertEqual(b, sorted(b))
+
+    def test_seeded_rng_is_reproducible(self):
+        self.assertEqual(G.deal(30, random.Random(42)),
+                         G.deal(30, random.Random(42)))
+
+    def test_ten_entrants_uses_every_number(self):
+        a, b = G.deal(10, random.Random(3))
+        self.assertEqual(sorted(a + b), list(range(1, 11)))
+
+    def test_entrant_bounds(self):
+        for bad in (9, 61, 0, -1, 30.0, "30", True, None):
+            with self.assertRaises(GameError, msg=repr(bad)):
+                G.deal(bad, random.Random())
+
+
+class GameTest(unittest.TestCase):
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="royalrumble_game_test_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "data.json")
+        self.g = self.new_game()
+
+    def new_game(self, seed=7):
+        g = Game(self.path, rng=random.Random(seed))
+        self.addCleanup(g.close)
+        return g
+
+    def reload(self):
+        self.g.close()
+        self.g = self.new_game()
+        return self.g
+
+    def disk(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def live(self, entrants=30, label=""):
+        self.g.set_players(["Eric", "Friend"])
+        r, saved = self.g.create_rumble(entrants, label)
+        self.assertTrue(saved)
+        self.g.start(r["id"])
+        return self.g.rumble(r["id"])
+
+    def numbers(self, r, player):
+        return [w["number"] for w in r["wrestlers"] if w["player"] == player]
+
+    def wrestler(self, r, player, i=0):
+        return self.numbers(self.g.rumble(r["id"]), player)[i]
+
+
+class PlayersTest(GameTest):
+
+    def test_set_and_rename(self):
+        names, saved = self.g.set_players(["  Eric ", "Friend"])
+        self.assertEqual(names, ["Eric", "Friend"])
+        self.assertTrue(saved)
+        self.g.set_players(["Eric", "Sam"])
+        self.assertEqual(self.reload().players, ["Eric", "Sam"])
+
+    def test_bad_names(self):
+        for names in (["Eric"], ["A", "B", "C"], ["Eric", ""], ["Eric", "  "],
+                      ["Eric", "eric"], ["Eric", "x" * 31], ["A\nB", "C"],
+                      ["A\u200bB", "C"], [1, "B"], "AB"):
+            with self.assertRaises(GameError, msg=repr(names)):
+                self.g.set_players(names)
+        self.assertEqual(self.g.players, [])
+
+    def test_emoji_names_allowed(self):
+        self.g.set_players(["Zoë 🥊", "👨\u200d👩\u200d👧"])
+        self.assertEqual(self.reload().players[0], "Zoë 🥊")
+
+    def test_rumble_needs_players(self):
+        with self.assertRaises(GameError):
+            self.g.create_rumble()
+
+
+class LifecycleTest(GameTest):
+
+    def setUp(self):
+        super().setUp()
+        self.g.set_players(["Eric", "Friend"])
+
+    def test_create_deals_numbers(self):
+        r, _ = self.g.create_rumble(20, "Women's")
+        self.assertEqual(r["status"], "setup")
+        self.assertEqual(r["entrants"], 20)
+        self.assertEqual(r["label"], "Women's")
+        self.assertEqual(r["id"], 1)
+        self.assertEqual(len(r["wrestlers"]), 10)
+        self.assertTrue(all(1 <= w["number"] <= 20 for w in r["wrestlers"]))
+        self.assertTrue(r["created"].endswith("Z"))
+        self.assertEqual(self.disk()["rumbles"][0], r)
+
+    def test_default_entrants_is_30(self):
+        r, _ = self.g.create_rumble()
+        self.assertEqual(r["entrants"], 30)
+
+    def test_bad_create(self):
+        for entrants, label in ((9, ""), (61, ""), ("30", ""), (30, "x" * 41),
+                                (30, "a\x00b"), (30, None)):
+            with self.assertRaises(GameError):
+                self.g.create_rumble(entrants, label)
+        self.assertEqual(self.g.rumbles(), [])
+
+    def test_only_one_unfinished(self):
+        self.g.create_rumble()
+        with self.assertRaises(GameError):
+            self.g.create_rumble()
+
+    def test_redeal_only_in_setup(self):
+        r, _ = self.g.create_rumble()
+        before = self.numbers(r, 0) + self.numbers(r, 1)
+        r2, _ = self.g.redeal(r["id"])
+        self.assertNotEqual(before, self.numbers(r2, 0) + self.numbers(r2, 1))
+        self.g.start(r["id"])
+        with self.assertRaises(GameError):
+            self.g.redeal(r["id"])
+
+    def test_change_entrants_only_in_setup(self):
+        r, _ = self.g.create_rumble(30)
+        r, _ = self.g.update_rumble(r["id"], entrants=10)
+        self.assertEqual(r["entrants"], 10)
+        self.assertTrue(all(w["number"] <= 10 for w in r["wrestlers"]))
+        with self.assertRaises(GameError):
+            self.g.update_rumble(r["id"], entrants=70)
+        self.g.start(r["id"])
+        with self.assertRaises(GameError):
+            self.g.update_rumble(r["id"], entrants=20)
+        # Same count as now is not a change.
+        self.g.update_rumble(r["id"], entrants=10)
+
+    def test_label_until_finished(self):
+        r = self.live_rumble()
+        self.g.update_rumble(r["id"], label=" Men's ")
+        self.assertEqual(self.g.rumble(r["id"])["label"], "Men's")
+        self.win(r)
+        self.g.finish(r["id"])
+        with self.assertRaises(GameError):
+            self.g.update_rumble(r["id"], label="x")
+
+    def test_discard_only_in_setup(self):
+        r, _ = self.g.create_rumble()
+        self.g.discard_rumble(r["id"])
+        self.assertEqual(self.g.rumbles(), [])
+        r = self.live_rumble()
+        with self.assertRaises(GameError):
+            self.g.discard_rumble(r["id"])
+
+    def test_start_twice_refused(self):
+        r = self.live_rumble()
+        with self.assertRaises(GameError):
+            self.g.start(r["id"])
+
+    def test_finish_needs_winner_and_live(self):
+        r, _ = self.g.create_rumble()
+        with self.assertRaises(GameError):
+            self.g.finish(r["id"])
+        self.g.start(r["id"])
+        with self.assertRaises(GameError):
+            self.g.finish(r["id"])
+        self.win(r)
+        r, _ = self.g.finish(r["id"])
+        self.assertEqual(r["status"], "finished")
+        self.assertIsNone(self.g.current())
+
+    def test_finished_is_read_only_until_reopened(self):
+        r = self.live_rumble()
+        n = self.win(r)
+        self.g.finish(r["id"])
+        with self.assertRaises(GameError):
+            self.g.eliminate(r["id"], 0, n, "plain", 1)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(r["id"], 0, n, name="X")
+        self.g.reopen(r["id"])
+        self.g.eliminate(r["id"], 0, n, "plain", 1)
+        self.g.finish(r["id"])
+
+    def test_reopen_refused_while_another_is_unfinished(self):
+        r = self.live_rumble()
+        self.win(r)
+        self.g.finish(r["id"])
+        self.g.create_rumble()
+        with self.assertRaises(GameError):
+            self.g.reopen(r["id"])
+
+    def test_reopen_only_finished(self):
+        r = self.live_rumble()
+        with self.assertRaises(GameError):
+            self.g.reopen(r["id"])
+
+    def test_ids_keep_counting(self):
+        r1 = self.live_rumble()
+        self.win(r1)
+        self.g.finish(r1["id"])
+        r2, _ = self.g.create_rumble()
+        self.assertEqual(r2["id"], 2)
+
+    def test_unknown_rumble(self):
+        with self.assertRaises(NotFoundError):
+            self.g.start(99)
+
+    def live_rumble(self):
+        r, _ = self.g.create_rumble()
+        self.g.start(r["id"])
+        return self.g.rumble(r["id"])
+
+    def win(self, r, player=0):
+        n = self.wrestler(r, player)
+        self.g.update_wrestler(r["id"], player, n, winner=True)
+        return n
+
+
+class WrestlerTest(GameTest):
+
+    def setUp(self):
+        super().setUp()
+        self.r = self.live()
+        self.id = self.r["id"]
+        self.a = self.wrestler(self.r, 0, 0)
+        self.b = self.wrestler(self.r, 0, 1)
+        self.c = self.wrestler(self.r, 1, 0)
+
+    def w(self, player, number):
+        return self.g._wrestler(self.g.rumble(self.id), player, number)
+
+    def test_edits_refused_in_setup(self):
+        self.g.update_wrestler(self.id, 0, self.a, winner=True)
+        self.g.finish(self.id)
+        r, _ = self.g.create_rumble()
+        n = self.numbers(r, 0)[0]
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(r["id"], 0, n, name="X")
+        with self.assertRaises(GameError):
+            self.g.eliminate(r["id"], 0, n, "plain", 1)
+
+    def test_name_and_non_roster(self):
+        self.g.update_wrestler(self.id, 0, self.a, name="  Big Star ",
+                               non_roster=True)
+        w = self.reload()._wrestler(self.g.rumble(self.id), 0, self.a)
+        self.assertEqual(w["name"], "Big Star")
+        self.assertTrue(w["non_roster"])
+        self.g.update_wrestler(self.id, 0, self.a, name="")
+        self.assertEqual(self.w(0, self.a)["name"], "")
+
+    def test_bad_wrestler_edits(self):
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.a, name="x" * 61)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.a, non_roster="yes")
+        with self.assertRaises(NotFoundError):
+            self.g.update_wrestler(self.id, 1, self.a, name="x")  # not theirs
+        with self.assertRaises(NotFoundError):
+            self.g.update_wrestler(self.id, 2, self.a, name="x")
+
+    def test_winner_ticks_final_four(self):
+        w, _ = self.g.update_wrestler(self.id, 0, self.a, winner=True)
+        self.assertTrue(w["final_four"])
+        self.assertEqual(self.g.rumble(self.id)["winner"],
+                         {"player": 0, "number": self.a})
+
+    def test_final_four_cannot_be_cleared_while_winner(self):
+        self.g.update_wrestler(self.id, 0, self.a, winner=True)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.a, final_four=False)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.b, winner=True,
+                                   final_four=False)
+        # Both at once, winner first: fine.
+        self.g.update_wrestler(self.id, 0, self.a, winner=False,
+                               final_four=False)
+        w = self.w(0, self.a)
+        self.assertFalse(w["winner"] or w["final_four"])
+        self.assertIsNone(self.g.rumble(self.id)["winner"])
+
+    def test_one_winner(self):
+        self.g.update_wrestler(self.id, 0, self.a, winner=True)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 1, self.c, winner=True)
+        self.g.update_wrestler(self.id, 0, self.a, winner=False)
+        self.g.update_wrestler(self.id, 1, self.c, winner=True)
+        self.assertEqual(self.g.rumble(self.id)["winner"],
+                         {"player": 1, "number": self.c})
+        # Clearing winner keeps final four.
+        self.assertTrue(self.w(0, self.a)["final_four"])
+
+    def test_at_most_four_in_final_four(self):
+        r = self.g.rumble(self.id)
+        all_w = [(w["player"], w["number"]) for w in r["wrestlers"]]
+        for p, n in all_w[:4]:
+            self.g.update_wrestler(self.id, p, n, final_four=True)
+        p, n = all_w[4]
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, p, n, final_four=True)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, p, n, winner=True)
+        # One of the four can still win.
+        self.g.update_wrestler(self.id, *all_w[0], winner=True)
+
+    def test_eliminations_and_undo(self):
+        e = self.g.eliminate
+        e(self.id, 0, self.a, "plain", 1)
+        e(self.id, 0, self.a, "opponent", 1)
+        w = self.w(0, self.a)
+        self.assertEqual((w["eliminations"], w["opponent_eliminations"]), (2, 1))
+        e(self.id, 0, self.a, "opponent", -1)
+        w = self.w(0, self.a)
+        self.assertEqual((w["eliminations"], w["opponent_eliminations"]), (1, 0))
+        e(self.id, 0, self.a, "plain", -1)
+        with self.assertRaises(GameError):
+            e(self.id, 0, self.a, "plain", -1)
+        with self.assertRaises(GameError):
+            e(self.id, 0, self.a, "opponent", -1)
+        w = self.w(0, self.a)
+        self.assertEqual((w["eliminations"], w["opponent_eliminations"]), (0, 0))
+
+    def test_plain_minus_cannot_go_below_opponent_count(self):
+        self.g.eliminate(self.id, 0, self.a, "opponent", 1)
+        with self.assertRaises(GameError):
+            self.g.eliminate(self.id, 0, self.a, "plain", -1)
+        w = self.w(0, self.a)
+        self.assertEqual((w["eliminations"], w["opponent_eliminations"]), (1, 1))
+
+    def test_elimination_cap(self):
+        for _ in range(29):
+            self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        with self.assertRaises(GameError):
+            self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        with self.assertRaises(GameError):
+            self.g.eliminate(self.id, 0, self.a, "opponent", 1)
+
+    def test_bad_elimination_args(self):
+        for kind, delta in (("other", 1), ("plain", 2), ("plain", 0),
+                            ("plain", True), ("plain", 1.0)):
+            with self.assertRaises(GameError, msg=(kind, delta)):
+                self.g.eliminate(self.id, 0, self.a, kind, delta)
+
+    def test_refused_change_leaves_data_and_file(self):
+        self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        before = copy.deepcopy(self.g.data)
+        disk = self.disk()
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.a, name="ok",
+                                   final_four=False, winner=True)
+        self.assertEqual(self.g.data, before)
+        self.assertEqual(self.disk(), disk)
+
+    def test_scores_and_history(self):
+        e = self.g.eliminate
+        e(self.id, 0, self.a, "plain", 1)
+        e(self.id, 0, self.a, "opponent", 1)
+        self.g.update_wrestler(self.id, 0, self.a, winner=True)
+        self.g.update_wrestler(self.id, 1, self.c, non_roster=True,
+                               final_four=True)
+        self.assertEqual(G.scoring.rumble_scores(self.g.rumble(self.id)),
+                         [3 + 5 + 10, 2 + 5])
+        self.assertEqual(self.g.history()["rumbles"], [])
+        self.g.finish(self.id)
+        h = self.g.history()
+        self.assertEqual(h["rumbles"][0]["scores"], [18, 7])
+        self.assertEqual(h["rumbles"][0]["leader"], 0)
+        self.assertEqual(h["totals"]["players"][0]["games_won"], 1)
+
+    def test_save_failure_keeps_change_in_memory(self):
+        from unittest import mock
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            _, saved = self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        self.assertFalse(saved)
+        self.assertIn("disk full", self.g.store.last_save_error)
+        self.assertEqual(self.w(0, self.a)["eliminations"], 1)
+        _, saved = self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        self.assertTrue(saved)
+        self.assertEqual(self.reload()._wrestler(
+            self.g.rumble(self.id), 0, self.a)["eliminations"], 2)
+
+
+class ValidationTest(unittest.TestCase):
+    """validate_data refuses anything the game itself could never write."""
+
+    def good(self):
+        rng = random.Random(5)
+        r = {"id": 1, "label": "", "created": "2026-01-31T01:00:00Z",
+             "entrants": 30, "status": "live", "winner": None,
+             "wrestlers": G.dealt_wrestlers(30, rng)}
+        return {"version": 1, "players": ["A", "B"], "rumbles": [r]}
+
+    def bad(self, change):
+        data = self.good()
+        change(data)
+        with self.assertRaises(G.DataFileError):
+            G.validate_data(data)
+
+    def test_good_passes(self):
+        G.validate_data(self.good())
+        G.validate_data(G.empty_data())
+
+    def test_bad_files(self):
+        def w0(d):
+            return d["rumbles"][0]["wrestlers"][0]
+
+        def r0(d):
+            return d["rumbles"][0]
+        cases = [
+            lambda d: d.update(version=2),
+            lambda d: d.update(extra=1),
+            lambda d: d.pop("rumbles"),
+            lambda d: d.update(players=["A"]),
+            lambda d: d.update(players=["A", "a"]),
+            lambda d: d.update(players=[]),  # rumbles without players
+            lambda d: r0(d).update(entrants=5),
+            lambda d: r0(d).update(status="paused"),
+            lambda d: r0(d).update(status="finished"),  # no winner
+            lambda d: r0(d).update(id=True),
+            lambda d: r0(d)["wrestlers"].pop(),
+            lambda d: w0(d).update(number=r0(d)["wrestlers"][1]["number"]),
+            lambda d: w0(d).update(number=31),
+            lambda d: w0(d).update(player=1),
+            lambda d: w0(d).update(eliminations=-1),
+            lambda d: w0(d).update(eliminations=1.5),
+            lambda d: w0(d).update(opponent_eliminations=1),
+            lambda d: w0(d).update(winner=True, final_four=True),  # no r.winner
+            lambda d: w0(d).update(winner=True),
+            lambda d: w0(d).update(final_four=1),
+            lambda d: w0(d).update(name="x\x00"),
+            lambda d: w0(d).pop("name"),
+            lambda d: r0(d).update(winner={"player": 0, "number": 1}),
+            lambda d: d["rumbles"].append(copy.deepcopy(r0(d))),
+            lambda d: [w.update(final_four=True) for w in r0(d)["wrestlers"][:5]],
+            lambda d: r0(d).update(status="setup") or w0(d).update(name="x"),
+        ]
+        for i, change in enumerate(cases):
+            with self.subTest(i=i):
+                self.bad(change)
+
+    def test_two_unfinished_refused(self):
+        data = self.good()
+        second = copy.deepcopy(data["rumbles"][0])
+        second["id"] = 2
+        data["rumbles"].append(second)
+        with self.assertRaises(G.DataFileError):
+            G.validate_data(data)
+
+
+if __name__ == "__main__":
+    unittest.main()
