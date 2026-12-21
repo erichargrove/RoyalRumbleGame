@@ -131,6 +131,21 @@ class StateTest(ApiTest):
         self.assertEqual(r.headers["x-frame-options"], "DENY")
 
 
+class FrontendTest(ApiTest):
+
+    def test_page_and_assets_served(self):
+        c = self.client()
+        page = c.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("/static/app.js", page.text)
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        for name in ("app.js", "style.css", "themes.css"):
+            r = c.get(f"/static/{name}")
+            self.assertEqual(r.status_code, 200, name)
+            self.assertEqual(r.headers["x-frame-options"], "DENY")
+        self.assertEqual(c.get("/static/../app.py").status_code, 404)
+
+
 class PlayersApiTest(ApiTest):
 
     def test_set_players_saves(self):
@@ -402,7 +417,7 @@ class WrestlerApiTest(GameApiTest):
 
     def test_history(self):
         self.ok(self.elim(self.r, 0, self.a, "opponent"))
-        self.ok(self.patch(self.r, 1, self.x, winner=True))
+        self.ok(self.patch(self.r, 1, self.x, winner=True, name="Champ"))
         h = self.ok(self.c.get("/api/history"))
         self.assertEqual(h["rumbles"], [])
         self.ok(self.c.post(f"/api/rumbles/{self.r['id']}/finish"))
@@ -412,6 +427,7 @@ class WrestlerApiTest(GameApiTest):
         self.assertEqual(row["scores"], [2, 15])
         self.assertEqual(row["leader"], 1)
         self.assertEqual(row["winner"], {"player": 1, "number": self.x})
+        self.assertEqual(row["winner_name"], "Champ")
         p0, p1 = h["totals"]["players"]
         self.assertEqual((p0["games_won"], p1["games_won"]), (0, 1))
         self.assertEqual((p0["total_points"], p1["total_points"]), (2, 15))

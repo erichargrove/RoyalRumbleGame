@@ -1,0 +1,730 @@
+// Royal Rumble Game web UI. Screens: first run (player names), Home (new
+// Rumble), Setup (dealt numbers), Live (scoring) and History. All rules and
+// all scoring live in the Python backend; this file only renders the state
+// it returns and sends what the players click.
+
+const THEMES = [
+  ["nord", "Nord"],
+  ["catppuccin-latte", "Catppuccin Latte"],
+  ["catppuccin-frappe", "Catppuccin Frappé"],
+  ["catppuccin-macchiato", "Catppuccin Macchiato"],
+  ["catppuccin-mocha", "Catppuccin Mocha"],
+  ["gruvbox-dark", "Gruvbox Dark"],
+  ["gruvbox-light", "Gruvbox Light"],
+  ["dracula", "Dracula"],
+  ["tokyo-night", "Tokyo Night"],
+  ["tokyo-night-storm", "Tokyo Night Storm"],
+  ["tokyo-night-day", "Tokyo Night Day"],
+];
+const THEME_KEY = "royalrumble.theme";
+const NAME_SAVE_DELAY = 900; // ms after the last keystroke a name is saved
+const LABEL_IDEAS = ["Men's", "Women's"];
+
+// ------------------------------------------------------------------ helpers
+
+/** h("div", {class: "x", onclick: fn}, "text", childNode, [more]) */
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso || "";
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+async function api(method, url, json) {
+  const init = { method, headers: { Accept: "application/json" } };
+  if (json !== undefined) {
+    init.body = JSON.stringify(json);
+    init.headers["Content-Type"] = "application/json";
+  }
+  let res;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw Object.assign(new Error("Can't reach the Royal Rumble Game server. Is it still running?"), { offline: true });
+  }
+  let body = null;
+  try { body = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) {
+    const detail = body && body.detail;
+    const err = new Error(typeof detail === "string" ? detail : `Request failed (HTTP ${res.status})`);
+    err.state = body && body.state;
+    throw err;
+  }
+  return body;
+}
+
+// -------------------------------------------------------------------- state
+
+let S = null;                   // last state from the server
+const ui = {
+  tab: "rumble",                // rumble | history (kept in the URL hash)
+  historyOpen: null,            // id of the past Rumble shown in History
+  history: null,                // last /api/history reply
+  detail: null,                 // last /api/rumbles/{id} reply for historyOpen
+  historyStale: true,
+  names: {},                    // "player:number" -> wrestler name being typed
+  nameTimers: {},
+  playerDraft: null,            // [a, b] while the player names form is open
+  newRumble: { entrants: null, label: "" },
+  setupEntrants: null,          // entrant count typed on the Setup screen
+  labelDraft: null,             // label typed on Setup/Live
+  confirm: null,                // "discard" | "start-over" | "quit" | "reopen"
+  dismissed: new Set(),
+  stopped: false,
+};
+let flashTimer = null;
+let queue = Promise.resolve();  // changes are sent one at a time, in order
+let pending = 0;
+
+function flash(text, kind = "ok") {
+  const el = document.getElementById("flash");
+  el.replaceChildren(h("div", { class: `flash-msg ${kind}` }, text));
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.replaceChildren(), kind === "error" ? 7000 : 3000);
+}
+
+/** Send one change. Changes queue up rather than being dropped, so quick
+ *  taps on a counter all count. Resolves to the reply, or null on error. */
+function act(method, url, json, okText) {
+  pending += 1;
+  document.body.classList.add("busy");
+  const run = async () => {
+    try {
+      const out = await api(method, url, json);
+      if (out && out.state) setState(out.state);
+      if (out && out.saved === false) flash(`Not saved! ${out.save_error || ""}`, "error");
+      else if (okText) flash(typeof okText === "function" ? okText(out) : okText);
+      return out;
+    } catch (e) {
+      if (e.state) setState(e.state); else render();
+      flash(e.message, "error");
+      return null;
+    } finally {
+      pending -= 1;
+      if (!pending) document.body.classList.remove("busy");
+    }
+  };
+  const p = queue.then(run);
+  queue = p.catch(() => null);
+  return p;
+}
+
+function setState(state) {
+  S = state;
+  ui.historyStale = true;
+  const r = S.current;
+  if (!r || r.status !== "setup") ui.setupEntrants = null;
+  if (!r) ui.labelDraft = null;
+  // Forget typed names that are saved now (or whose Rumble is gone).
+  for (const key of Object.keys(ui.names)) {
+    const w = r && r.wrestlers.find((x) => wkey(x) === key);
+    if (!w || (w.name === ui.names[key].trim() && !ui.nameTimers[key])) delete ui.names[key];
+  }
+  render();
+}
+
+const wkey = (w) => `${w.player}:${w.number}`;
+const rumbleUrl = (r) => `/api/rumbles/${r.id}`;
+const wrestlerUrl = (r, w) => `/api/rumbles/${r.id}/wrestlers/${w.player}/${w.number}`;
+const otherPlayer = (p) => 1 - p;
+
+// ------------------------------------------------------------------- themes
+
+function setupThemes() {
+  const select = document.getElementById("theme");
+  for (const [key, name] of THEMES) select.append(h("option", { value: key }, name));
+  let current = null;
+  try { current = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
+  if (!THEMES.some(([k]) => k === current)) current = "nord";
+  document.documentElement.dataset.theme = current;
+  select.value = current;
+  select.addEventListener("change", () => {
+    document.documentElement.dataset.theme = select.value;
+    try { localStorage.setItem(THEME_KEY, select.value); } catch { /* ignore */ }
+  });
+}
+
+// ------------------------------------------------------------------ routing
+
+function readHash() {
+  const [tab, id] = location.hash.replace(/^#/, "").split("/");
+  ui.tab = tab === "history" ? "history" : "rumble";
+  const open = ui.tab === "history" && /^\d+$/.test(id || "") ? Number(id) : null;
+  if (open !== ui.historyOpen) ui.detail = null;
+  ui.historyOpen = open;
+  if (ui.tab === "history") ui.historyStale = true;
+}
+
+function go(hash) {
+  if (location.hash === hash) { readHash(); render(); } else location.hash = hash;
+}
+
+async function loadHistory() {
+  ui.historyStale = false;
+  try {
+    ui.history = await api("GET", "/api/history");
+    if (ui.historyOpen != null) ui.detail = await api("GET", `/api/rumbles/${ui.historyOpen}`);
+  } catch (e) {
+    flash(e.message, "error");
+    if (ui.historyOpen != null) ui.detail = { error: e.message };
+  }
+  render();
+}
+
+// ------------------------------------------------------------------- render
+
+function render() {
+  if (ui.stopped || !S) return;
+  const st = S.status;
+  document.getElementById("data-file").textContent = st.data_file;
+  document.getElementById("quit").hidden = !st.can_quit;
+  const pill = document.getElementById("save-pill");
+  const saving = st.ready && !st.load_failed;
+  pill.hidden = !st.ready;
+  pill.className = `pill ${saving ? "good" : "bad"}`;
+  pill.textContent = saving ? "Saving on" : "Not saving";
+  pill.title = saving ? `Saving to ${st.data_file}` : "Saving is disabled: the data file could not be loaded";
+
+  const tabs = document.getElementById("tabs");
+  tabs.hidden = !st.ready || !S.players.length;
+  for (const a of tabs.querySelectorAll(".tab")) {
+    const on = a.dataset.tab === ui.tab;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  renderBanners();
+
+  // Keep focus (and the caret) across re-renders, e.g. while typing a name.
+  const active = document.activeElement;
+  const key = active && active.dataset ? active.dataset.key : null;
+  const caret = key && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+
+  const app = document.getElementById("app");
+  let view;
+  if (!st.ready) view = renderBlocked();
+  else if (!S.players.length) view = renderFirstRun();
+  else if (ui.tab === "history") view = renderHistory();
+  else if (!S.current) view = renderHome();
+  else if (S.current.status === "setup") view = renderSetup(S.current);
+  else view = renderLive(S.current);
+  app.dataset.view = !st.ready ? "blocked" : !S.players.length ? "first-run"
+    : ui.tab === "history" ? "history" : S.current ? S.current.status : "home";
+  app.replaceChildren(...[view].flat());
+
+  if (key) {
+    const el = app.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (caret && el.setSelectionRange) try { el.setSelectionRange(...caret); } catch { /* not text */ }
+    }
+  }
+}
+
+function banner(key, kind, title, body, actions = [], dismissable = true) {
+  if (dismissable && ui.dismissed.has(key)) return null;
+  return h("section", { class: `banner ${kind}`, role: kind === "bad" ? "alert" : null },
+    h("div", { class: "banner-text" }, h("strong", {}, title), ...body),
+    h("div", { class: "banner-actions" },
+      ...actions,
+      dismissable ? h("button", {
+        class: "icon-btn", type: "button", title: "Dismiss", "aria-label": "Dismiss",
+        onclick: () => { ui.dismissed.add(key); renderBanners(); },
+      }, "✕") : null));
+}
+
+function renderBanners() {
+  if (ui.stopped || !S) return;
+  const st = S.status;
+  const out = [];
+  if (ui.confirm === "quit" && st.can_quit) {
+    out.push(banner("quit", "info", "Stop Royal Rumble Game?", [
+      h("p", {}, "Everything is saved. The page stops working until you start the app again."),
+    ], [
+      h("button", { class: "btn danger", type: "button", onclick: quit }, "Quit"),
+      h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; renderBanners(); } }, "Keep playing"),
+    ], false));
+  }
+  if (st.ready && st.load_failed) {
+    const body = [
+      h("p", {}, "The data file could not be loaded:"),
+      h("p", {}, h("code", {}, st.data_file)),
+      h("p", { class: "detail" }, st.load_error),
+    ];
+    const actions = [];
+    if (st.can_start_over) {
+      body.push(h("p", {}, "A copy of the file was saved as: ", h("code", {}, st.corrupt_backup)));
+      body.push(h("p", {}, "Nothing can be changed or saved until you choose to start over."));
+      if (ui.confirm !== "start-over") {
+        actions.push(h("button", { class: "btn danger", type: "button",
+          onclick: () => { ui.confirm = "start-over"; renderBanners(); } }, "Start over…"));
+      } else {
+        body.push(h("p", { class: "confirm-text" },
+          "Start with no players and no Rumbles, and allow saving? The next save replaces the data file (the copy above is kept)."));
+        actions.push(
+          h("button", { class: "btn danger", type: "button", onclick: async () => {
+            const ok = await act("POST", "/api/session/start-over", { confirm: true }, "Started over. Saving is on.");
+            if (ok) { ui.confirm = null; render(); }
+          } }, "Yes, start over"),
+          h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; renderBanners(); } }, "Keep file as is"));
+      }
+    } else {
+      body.push(h("p", {}, h("strong", {}, "A backup copy could NOT be made"),
+        ", so saving stays disabled and starting over is not offered. Close the app, copy the data file somewhere safe (or fix it), move it out of the way, then restart."));
+    }
+    out.push(banner("load-failed", "bad", "Could not load your data", body, actions, false));
+  }
+  if (st.ready && !st.load_failed && st.last_save_error) {
+    out.push(banner(`save:${st.last_save_error}`, "bad", "Could not save",
+      [h("p", {}, "Your changes are kept on this page and saved with the next change, but they may be lost if the app stops now."),
+        h("p", { class: "detail" }, st.last_save_error)]));
+  }
+  document.getElementById("banners").replaceChildren(...out.filter(Boolean));
+}
+
+function renderBlocked() {
+  const st = S.status;
+  const locked = !!st.lock_error;
+  return h("section", { class: "card blocked" },
+    h("div", { class: "blocked-icon", "aria-hidden": "true" }, locked ? "🔒" : "⚠️"),
+    h("h2", {}, locked ? "Royal Rumble Game is already running" : "Royal Rumble Game could not start"),
+    h("p", {}, locked
+      ? "Another copy is using this data file. Only one copy can use it at a time, so the two don't overwrite each other's scores."
+      : "The data file could not be opened."),
+    h("p", { class: "detail" }, st.lock_error || st.startup_error),
+    h("p", {}, "Data file: ", h("code", {}, st.data_file)),
+    locked ? h("p", { class: "muted" }, "Quit the other copy (its Quit button, or Ctrl+C in its terminal), then try again.") : null,
+    h("button", { class: "btn primary", type: "button", onclick: async () => {
+      const o = await act("POST", "/api/session/retry", undefined, (x) => x.state.status.ready ? "Data file opened." : null);
+      if (o && !o.state.status.ready) flash(locked ? "Still in use by another copy." : "Still can't open the data file.", "error");
+    } }, "Try again"));
+}
+
+// ---------------------------------------------------------------- first run
+
+function playersForm(submitText, onDone) {
+  const d = ui.playerDraft || (ui.playerDraft = [...(S.players.length ? S.players : ["", ""])]);
+  const max = S.limits.max_player_name;
+  const submit = async (e) => {
+    e.preventDefault();
+    const out = await act("POST", "/api/players", { names: d.map((n) => n.trim()) }, "Players saved.");
+    if (out) { ui.playerDraft = null; if (onDone) onDone(); render(); }
+  };
+  return h("form", { class: "players-form", onsubmit: submit },
+    [0, 1].map((p) => h("label", { class: `field p${p}` },
+      h("span", {}, `Player ${p + 1}`),
+      h("input", { type: "text", value: d[p], maxlength: max, required: true, autocomplete: "off",
+        "data-key": `player:${p}`, placeholder: p ? "e.g. Sam" : "e.g. Eric",
+        oninput: (e) => { d[p] = e.target.value; } }))),
+    h("div", { class: "row-end" },
+      onDone ? h("button", { class: "btn", type: "button", onclick: () => { ui.playerDraft = null; onDone(); render(); } }, "Cancel") : null,
+      h("button", { class: "btn primary big", type: "submit" }, submitText)));
+}
+
+function renderFirstRun() {
+  return h("section", { class: "card hero" },
+    h("div", { class: "hero-icon", "aria-hidden": "true" }, "👑"),
+    h("h2", { class: "hero-title" }, "Who's playing?"),
+    h("p", { class: "muted" }, "Two players, each dealt 5 entry numbers per Rumble. The names are kept for every Rumble you play."),
+    playersForm("Save players"));
+}
+
+// --------------------------------------------------------------------- home
+
+function renderHome() {
+  const lim = S.limits;
+  const nr = ui.newRumble;
+  if (nr.entrants == null) nr.entrants = String(lim.default_entrants);
+  const create = async (e) => {
+    e.preventDefault();
+    const n = Number(nr.entrants);
+    if (!Number.isInteger(n) || n < lim.min_entrants || n > lim.max_entrants) {
+      flash(`The number of entrants must be a whole number from ${lim.min_entrants} to ${lim.max_entrants}.`, "error");
+      return;
+    }
+    const out = await act("POST", "/api/rumbles", { entrants: n, label: nr.label.trim() }, "Numbers dealt!");
+    if (out) { ui.newRumble = { entrants: null, label: "" }; render(); }
+  };
+  const t = S.totals;
+  return [
+    h("section", { class: "card new-rumble" },
+      h("div", { class: "card-head" }, h("h2", {}, "New Rumble")),
+      h("form", { class: "new-form", onsubmit: create },
+        h("div", { class: "field" },
+          h("span", {}, "Entrants"),
+          h("div", { class: "entrants-row" },
+            h("input", { type: "number", class: "entrants", min: lim.min_entrants, max: lim.max_entrants, step: 1,
+              value: nr.entrants, "data-key": "new-entrants", "aria-label": "Number of entrants",
+              oninput: (e) => { nr.entrants = e.target.value; render(); } }),
+            [20, 30, 40].map((n) => h("button", {
+              type: "button", class: `chip${Number(nr.entrants) === n ? " on" : ""}`,
+              onclick: () => { nr.entrants = String(n); render(); } }, String(n)))),
+          h("small", { class: "muted" }, `Any whole number from ${lim.min_entrants} to ${lim.max_entrants}.`)),
+        h("div", { class: "field" },
+          h("span", {}, "Label (optional)"),
+          h("div", { class: "entrants-row" },
+            h("input", { type: "text", value: nr.label, maxlength: lim.max_label, "data-key": "new-label",
+              placeholder: "e.g. Men's", autocomplete: "off", oninput: (e) => { nr.label = e.target.value; } }),
+            LABEL_IDEAS.map((l) => h("button", {
+              type: "button", class: `chip${nr.label === l ? " on" : ""}`,
+              onclick: () => { nr.label = nr.label === l ? "" : l; render(); } }, l)))),
+        h("div", { class: "row-end" },
+          h("button", { class: "btn primary big", type: "submit" }, "🎲 Deal numbers")))),
+    h("section", { class: "card side-card" },
+      h("div", { class: "card-head" }, h("h2", {}, "Players"),
+        ui.playerDraft ? null : h("button", { class: "btn small ghost", type: "button",
+          onclick: () => { ui.playerDraft = [...S.players]; render(); } }, "Rename")),
+      ui.playerDraft ? playersForm("Save names", () => {}) : h("div", { class: "totals-mini" },
+        [0, 1].map((p) => h("div", { class: `mini p${p}` },
+          h("div", { class: "mini-name" }, S.players[p]),
+          h("div", { class: "mini-stats muted" },
+            t.rumbles ? `${plural(t.players[p].games_won, "win")} · ${t.players[p].total_points} pts · avg ${t.players[p].average}` : "No Rumbles yet")))),
+      t.rumbles ? h("p", { class: "hint" }, h("a", { href: "#history" }, `See all ${plural(t.rumbles, "Rumble")} in History →`)) : null),
+  ];
+}
+
+// -------------------------------------------------------------------- setup
+
+function labelEditor(r) {
+  const max = S.limits.max_label;
+  const value = ui.labelDraft ?? r.label;
+  const save = () => {
+    const label = (ui.labelDraft ?? r.label).trim();
+    if (label === r.label) { ui.labelDraft = null; return; }
+    act("PATCH", rumbleUrl(r), { label }, "Label saved.").then(() => { ui.labelDraft = null; render(); });
+  };
+  return h("input", { type: "text", class: "label-input", value, maxlength: max, placeholder: "Label (e.g. Men's)",
+    "aria-label": "Rumble label", "data-key": "label", autocomplete: "off",
+    oninput: (e) => { ui.labelDraft = e.target.value; },
+    onchange: save,
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } } });
+}
+
+function rumbleTitle(r) {
+  return r.label ? `${r.label} Rumble` : `Rumble #${r.id}`;
+}
+
+function renderSetup(r) {
+  const lim = S.limits;
+  const entrants = ui.setupEntrants ?? String(r.entrants);
+  const changeEntrants = () => {
+    const n = Number(entrants);
+    if (!Number.isInteger(n) || n < lim.min_entrants || n > lim.max_entrants) {
+      flash(`The number of entrants must be a whole number from ${lim.min_entrants} to ${lim.max_entrants}.`, "error");
+      return;
+    }
+    act("PATCH", rumbleUrl(r), { entrants: n }, `Dealt again from 1 to ${n}.`).then(() => { ui.setupEntrants = null; render(); });
+  };
+  const panels = [0, 1].map((p) => h("section", { class: `card player-panel p${p}` },
+    h("div", { class: "panel-head" }, h("h2", { class: "player-name" }, S.players[p])),
+    h("div", { class: "numbers" },
+      r.wrestlers.filter((w) => w.player === p).map((w) => h("div", { class: "number-chip", "data-number": w.number }, `#${w.number}`)))));
+  return [
+    h("section", { class: "card rumble-head" },
+      h("div", { class: "head-main" },
+        h("div", {},
+          h("div", { class: "status-tag setup" }, "Setup"),
+          h("h2", { class: "rumble-title" }, rumbleTitle(r))),
+        h("div", { class: "head-fields" },
+          labelEditor(r),
+          h("label", { class: "inline-field" }, h("span", { class: "muted" }, "Entrants"),
+            h("input", { type: "number", class: "entrants", min: lim.min_entrants, max: lim.max_entrants, step: 1,
+              value: entrants, "data-key": "setup-entrants", "aria-label": "Number of entrants",
+              oninput: (e) => { ui.setupEntrants = e.target.value; render(); },
+              onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); changeEntrants(); } } })),
+          Number(entrants) !== r.entrants ? h("button", { class: "btn", type: "button", onclick: changeEntrants }, "Apply and re-deal") : null)),
+      h("p", { class: "muted" }, `Each player has 5 numbers from 1 to ${r.entrants}. Re-deal as often as you like; starting the Rumble locks them.`)),
+    h("div", { class: "panels" }, panels),
+    h("div", { class: "actions-bar" },
+      ui.confirm === "discard"
+        ? h("div", { class: "confirm-inline" }, h("span", { class: "confirm-text" }, "Discard this Rumble?"),
+          h("button", { class: "btn danger", type: "button", onclick: () => act("DELETE", rumbleUrl(r), undefined, "Rumble discarded.").then(() => { ui.confirm = null; render(); }) }, "Yes, discard"),
+          h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; render(); } }, "Keep it"))
+        : h("button", { class: "btn ghost", type: "button", onclick: () => { ui.confirm = "discard"; render(); } }, "Discard"),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn big", type: "button", onclick: () => act("POST", `${rumbleUrl(r)}/redeal`, undefined, "Dealt again.") }, "🎲 Re-deal"),
+      h("button", { class: "btn primary big", type: "button", onclick: () => act("POST", `${rumbleUrl(r)}/start`, undefined, "The Rumble is on!") }, "🔔 Start Rumble")),
+  ];
+}
+
+// --------------------------------------------------------------------- live
+
+function scoreboard(r) {
+  return h("div", { class: "scoreboard" },
+    [0, 1].map((p) => h("div", { class: `score p${p}${r.leader === p ? " leading" : ""}` },
+      h("span", { class: "score-name" }, r.players[p]),
+      h("span", { class: "score-num", "data-score": p }, String(r.scores[p])),
+      r.leader === p ? h("span", { class: "lead-tag" }, r.status === "finished" ? "Won" : "Leading") : null)),
+    r.leader == null && r.wrestlers.some((w) => w.points.total) ? h("span", { class: "tie-tag" }, "Tied") : null);
+}
+
+function saveName(r, w) {
+  const key = wkey(w);
+  clearTimeout(ui.nameTimers[key]);
+  delete ui.nameTimers[key];
+  if (!(key in ui.names)) return;
+  const name = ui.names[key].trim();
+  if (name === w.name) { delete ui.names[key]; return; }
+  act("PATCH", wrestlerUrl(r, w), { name }).then((out) => {
+    if (!out) return; // kept as typed; the error was shown
+    if (key in ui.names && ui.names[key].trim() === name && !ui.nameTimers[key]) delete ui.names[key];
+  });
+}
+
+function counter(r, w, kind, readOnly) {
+  const opp = kind === "opponent";
+  const count = opp ? w.opponent_eliminations : w.eliminations;
+  const other = r.players[otherPlayer(w.player)];
+  const send = (delta) => act("POST", `${wrestlerUrl(r, w)}/eliminations`, { kind, delta });
+  const minusDisabled = opp ? count === 0 : w.eliminations <= w.opponent_eliminations;
+  return h("div", { class: `counter ${kind}` },
+    h("div", { class: "counter-label" }, opp ? `of ${other}'s` : "Eliminations"),
+    h("div", { class: "counter-row" },
+      readOnly ? null : h("button", {
+        class: "btn minus", type: "button", disabled: minusDisabled,
+        title: opp ? `Take back an elimination of ${other}'s wrestler` : "Take back an elimination",
+        "aria-label": `Minus one ${opp ? `elimination of ${other}'s wrestler` : "elimination"} for #${w.number}`,
+        onclick: () => send(-1) }, "−"),
+      h("span", { class: "w-count", "data-count": kind }, String(count)),
+      readOnly ? null : h("button", {
+        class: `btn plus ${opp ? "opp" : ""}`, type: "button",
+        title: opp ? `Eliminated one of ${other}'s wrestlers: counts as an elimination, +2 points` : "Eliminated someone: +1 point",
+        "aria-label": `Plus one ${opp ? `elimination of ${other}'s wrestler` : "elimination"} for #${w.number}`,
+        onclick: () => send(1) }, opp ? `+ ${other}'s wrestler` : "+ Elimination")));
+}
+
+function toggle(r, w, field, label, readOnly, title) {
+  return h("label", { class: `toggle ${field}${w[field] ? " on" : ""}${readOnly ? " ro" : ""}`, title },
+    h("input", { type: "checkbox", checked: w[field], disabled: readOnly, "data-key": `${field}:${wkey(w)}`,
+      onchange: () => {
+        // The server's answer decides; a refused change is re-rendered back.
+        act("PATCH", wrestlerUrl(r, w), { [field]: !w[field] });
+      } }),
+    h("span", {}, label));
+}
+
+function pointsTitle(p) {
+  const parts = [];
+  if (p.eliminations) parts.push(`${p.eliminations} for eliminations`);
+  if (p.opponent_bonus) parts.push(`${p.opponent_bonus} opponent bonus`);
+  if (p.final_four) parts.push(`${p.final_four} final four`);
+  if (p.winner) parts.push(`${p.winner} winner`);
+  if (p.non_roster) parts.push(`${p.non_roster} non-roster`);
+  return parts.length ? parts.join(" + ") : "No points yet";
+}
+
+function wrestlerCard(r, w, readOnly) {
+  const key = wkey(w);
+  const typed = ui.names[key];
+  const pts = S.points;
+  return h("article", { class: `wrestler${w.winner ? " is-winner" : w.final_four ? " is-ff" : ""}`, "data-wrestler": key },
+    h("div", { class: "w-top" },
+      h("div", { class: "w-number", "aria-label": `Entry number ${w.number}` }, `#${w.number}`),
+      readOnly
+        ? h("div", { class: "w-name ro" }, w.name || h("span", { class: "muted" }, "(no name)"))
+        : h("input", { type: "text", class: "w-name", value: typed ?? w.name, maxlength: S.limits.max_wrestler_name,
+          placeholder: "Wrestler name", autocomplete: "off", spellcheck: "false", "data-key": `name:${key}`,
+          "aria-label": `Name of wrestler #${w.number}`,
+          oninput: (e) => {
+            ui.names[key] = e.target.value;
+            clearTimeout(ui.nameTimers[key]);
+            ui.nameTimers[key] = setTimeout(() => { delete ui.nameTimers[key]; saveName(r, w); }, NAME_SAVE_DELAY);
+          },
+          onchange: () => saveName(r, w),
+          onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); saveName(r, w); } } }),
+      h("div", { class: "toggles" },
+        toggle(r, w, "final_four", "Final four", readOnly, `+${pts.final_four} points`),
+        toggle(r, w, "winner", "🏆 Winner", readOnly, `+${pts.winner} points (also final four)`),
+        toggle(r, w, "non_roster", "Non-roster", readOnly, `Celebrity, announcer and so on: +${pts.non_roster} points once`))),
+    h("div", { class: "w-bottom" },
+      counter(r, w, "plain", readOnly),
+      counter(r, w, "opponent", readOnly),
+      h("div", { class: "w-points", title: pointsTitle(w.points) },
+        h("span", { class: "w-points-num" }, String(w.points.total)), h("span", { class: "muted" }, " pts"))));
+}
+
+function playerPanels(r, readOnly) {
+  return h("div", { class: "panels" },
+    [0, 1].map((p) => h("section", { class: `card player-panel p${p}${r.leader === p ? " leading" : ""}` },
+      h("div", { class: "panel-head" },
+        h("h2", { class: "player-name" }, r.players[p]),
+        h("div", { class: "panel-total" }, h("span", { "data-total": p }, String(r.scores[p])), h("span", { class: "muted" }, " pts"))),
+      h("div", { class: "wrestlers" }, r.wrestlers.filter((w) => w.player === p).map((w) => wrestlerCard(r, w, readOnly))))));
+}
+
+function renderLive(r) {
+  const canFinish = r.winner != null;
+  const winner = canFinish ? r.wrestlers.find((w) => w.winner) : null;
+  return [
+    h("section", { class: "card rumble-head" },
+      h("div", { class: "head-main" },
+        h("div", {},
+          h("div", { class: "status-tag live" }, "● Live"),
+          h("h2", { class: "rumble-title" }, rumbleTitle(r)),
+          h("div", { class: "muted small-text" }, `${r.entrants} entrants`)),
+        scoreboard(r),
+        h("div", { class: "head-actions" },
+          labelEditor(r),
+          h("button", { class: "btn primary big", type: "button", disabled: !canFinish,
+            title: canFinish ? "Save the final result" : "Tick the winner first",
+            onclick: () => act("POST", `${rumbleUrl(r)}/finish`, undefined, "Rumble finished and saved to History.") },
+          "🏁 Finish Rumble"),
+          canFinish ? h("small", { class: "muted" }, `Winner: #${winner.number}${winner.name ? ` ${winner.name}` : ""} (${r.players[winner.player]})`)
+            : h("small", { class: "muted" }, "Tick the winner to finish.")))),
+    playerPanels(r, false),
+  ];
+}
+
+// ------------------------------------------------------------------ history
+
+function renderHistory() {
+  if (ui.historyStale || !ui.history) {
+    if (!ui.historyStale && !ui.history) return h("section", { class: "card" }, "Loading…");
+    loadHistory();
+    if (!ui.history) return h("section", { class: "card" }, "Loading…");
+  }
+  if (ui.historyOpen != null) return renderHistoryDetail();
+  const hist = ui.history;
+  const t = hist.totals;
+  const players = S.players;
+  const stats = h("section", { class: "card totals" },
+    h("div", { class: "card-head" }, h("h2", {}, "All time"), h("span", { class: "count" }, plural(t.rumbles, "Rumble"))),
+    h("div", { class: "totals-grid" },
+      [0, 1].map((p) => {
+        const s = t.players[p];
+        return h("div", { class: `total-card p${p}` },
+          h("div", { class: "total-name" }, players[p]),
+          h("div", { class: "total-stats" },
+            stat("Rumbles won", s.games_won),
+            stat("Total points", s.total_points),
+            stat("Average", s.average),
+            stat("Rumble winners", s.rumble_winners, "Times their wrestler won the Rumble")));
+      })),
+    t.ties ? h("p", { class: "muted hint" }, `${plural(t.ties, "tie")} (counted for neither).`) : null);
+  const rows = hist.rumbles.map((r) => {
+    const winnerName = r.winner ? `#${r.winner.number}${r.winner_name ? ` ${r.winner_name}` : ""}` : "";
+    return h("tr", { class: "row-link", tabindex: 0, "data-rumble": r.id,
+      onclick: () => go(`#history/${r.id}`),
+      onkeydown: (e) => { if (e.key === "Enter") go(`#history/${r.id}`); } },
+      h("td", {}, fmtDate(r.created)),
+      h("td", {}, r.label || h("span", { class: "muted" }, `Rumble #${r.id}`)),
+      h("td", { class: "num" }, String(r.entrants)),
+      h("td", { class: `num${r.leader === 0 ? " win" : ""}` }, String(r.scores[0])),
+      h("td", { class: `num${r.leader === 1 ? " win" : ""}` }, String(r.scores[1])),
+      h("td", {}, r.leader == null ? "Tie" : players[r.leader]),
+      h("td", {}, r.winner ? `${winnerName} (${players[r.winner.player]})` : ""));
+  });
+  const list = h("section", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Past Rumbles")),
+    rows.length ? h("table", { class: "history-table" },
+      h("thead", {}, h("tr", {},
+        h("th", {}, "Date"), h("th", {}, "Rumble"), h("th", { class: "num" }, "Entrants"),
+        h("th", { class: "num" }, players[0]), h("th", { class: "num" }, players[1]),
+        h("th", {}, "Won by"), h("th", {}, "Rumble winner"))),
+      h("tbody", {}, rows))
+      : h("p", { class: "muted" }, "No finished Rumbles yet. Finish one and it shows up here."));
+  return [stats, list];
+}
+
+function stat(label, value, title) {
+  return h("div", { class: "stat", title },
+    h("div", { class: "stat-value" }, String(value)),
+    h("div", { class: "stat-label" }, label));
+}
+
+function renderHistoryDetail() {
+  const r = ui.detail;
+  const back = h("a", { class: "btn small ghost", href: "#history" }, "← All Rumbles");
+  if (!r) return h("section", { class: "card" }, back, h("p", {}, "Loading…"));
+  if (r.error) return h("section", { class: "card" }, back, h("p", { class: "detail" }, r.error));
+  const busyElsewhere = S.current && S.current.id !== r.id;
+  const reopen = async () => {
+    const out = await act("POST", `${rumbleUrl(r)}/reopen`, undefined, "Reopened. It is live again.");
+    if (out) { ui.confirm = null; go("#rumble"); }
+  };
+  let reopenUi;
+  if (r.status !== "finished") reopenUi = h("a", { class: "btn", href: "#rumble" }, "Go to this Rumble");
+  else if (busyElsewhere) reopenUi = h("small", { class: "muted" }, "Finish or discard the current Rumble to reopen this one.");
+  else if (ui.confirm === "reopen") {
+    reopenUi = h("div", { class: "confirm-inline" },
+      h("span", { class: "confirm-text" }, "Reopen to fix it? It leaves History until finished again."),
+      h("button", { class: "btn primary", type: "button", onclick: reopen }, "Reopen"),
+      h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = null; render(); } }, "Cancel"));
+  } else reopenUi = h("button", { class: "btn", type: "button", onclick: () => { ui.confirm = "reopen"; render(); } }, "Reopen…");
+  return [
+    h("section", { class: "card rumble-head" },
+      h("div", { class: "head-main" },
+        h("div", {},
+          back,
+          h("h2", { class: "rumble-title" }, rumbleTitle(r)),
+          h("div", { class: "muted small-text" }, `${fmtDate(r.created)} · ${r.entrants} entrants · ${r.status}`)),
+        scoreboard(r),
+        h("div", { class: "head-actions" }, reopenUi))),
+    playerPanels(r, true),
+  ];
+}
+
+// --------------------------------------------------------------------- quit
+
+async function quit() {
+  try {
+    await api("POST", "/api/quit");
+  } catch (e) {
+    flash(e.message, "error");
+    return;
+  }
+  ui.stopped = true;
+  document.getElementById("banners").replaceChildren();
+  document.getElementById("tabs").hidden = true;
+  document.getElementById("quit").hidden = true;
+  document.getElementById("app").replaceChildren(h("section", { class: "card blocked" },
+    h("div", { class: "blocked-icon", "aria-hidden": "true" }, "👋"),
+    h("h2", {}, "Royal Rumble Game has stopped"),
+    h("p", {}, "Everything is saved. You can close this tab.")));
+}
+
+// --------------------------------------------------------------------- boot
+
+async function boot() {
+  setupThemes();
+  readHash();
+  window.addEventListener("hashchange", () => { ui.confirm = null; readHash(); render(); });
+  document.getElementById("quit").addEventListener("click", () => { ui.confirm = "quit"; renderBanners(); });
+  // Unsaved typed names go out before the page closes.
+  window.addEventListener("beforeunload", () => {
+    const r = S && S.current;
+    if (!r) return;
+    for (const w of r.wrestlers) {
+      const key = wkey(w);
+      if (key in ui.names && ui.names[key].trim() !== w.name) {
+        fetch(wrestlerUrl(r, w), { method: "PATCH", keepalive: true, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: ui.names[key].trim() }) });
+      }
+    }
+  });
+  try {
+    setState(await api("GET", "/api/state"));
+  } catch (e) {
+    document.getElementById("app").replaceChildren(h("section", { class: "card blocked" },
+      h("h2", {}, "Can't load the game"), h("p", { class: "detail" }, e.message)));
+  }
+}
+
+boot();

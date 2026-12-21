@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Royal Rumble Game</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👑</text></svg>">
+  <script>
+    // Apply the remembered theme before first paint (no flash).
+    try { var t = localStorage.getItem("royalrumble.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/static/themes.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">👑</span>
+      <h1>Royal <span>Rumble</span></h1>
+      <span id="save-pill" class="pill" hidden></span>
+    </div>
+    <nav id="tabs" class="tabs" aria-label="Views" hidden>
+      <a class="tab" href="#rumble" data-tab="rumble">🤼 Rumble</a>
+      <a class="tab" href="#history" data-tab="history">📜 History</a>
+    </nav>
+    <div class="top-actions">
+      <label class="theme-pick">
+        <span>Theme</span>
+        <select id="theme" aria-label="Theme"></select>
+      </label>
+      <button id="quit" class="btn small ghost" type="button" title="Stop Royal Rumble Game" hidden>Quit</button>
+    </div>
+  </header>
+  <div id="banners" class="banners"></div>
+  <div id="flash" class="flash" role="status" aria-live="polite"></div>
+  <main id="app" class="layout">
+    <div class="card loading">Loading…</div>
+  </main>
+  <footer class="foot">
+    <span>Data file: <code id="data-file">…</code></span>
+  </footer>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

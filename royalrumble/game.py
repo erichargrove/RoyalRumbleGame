@@ -370,10 +370,12 @@ class Game:
         rows = []
         for r in sorted(finished, key=lambda r: r["id"], reverse=True):
             scores = scoring.rumble_scores(r)
+            won = next((w for w in r["wrestlers"] if w["winner"]), None)
             rows.append({"id": r["id"], "event": r["event"], "label": r["label"],
                          "created": r["created"], "entrants": r["entrants"],
                          "scores": scores, "leader": scoring.leader(scores),
-                         "winner": r["winner"]})
+                         "winner": r["winner"],
+                         "winner_name": won["name"] if won else ""})
         return {"rumbles": rows,
                 "events": scoring.event_totals(self.data["rumbles"]),
                 "totals": scoring.all_time_totals(self.data["rumbles"])}
