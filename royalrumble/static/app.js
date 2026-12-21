@@ -481,7 +481,9 @@ function saveName(r, w) {
   delete ui.nameTimers[key];
   if (!(key in ui.names)) return;
   const name = ui.names[key].trim();
-  if (name === w.name) { delete ui.names[key]; return; }
+  // Compare with the latest state, not the one this card was drawn from.
+  const now = S.current && S.current.id === r.id ? S.current.wrestlers.find((x) => wkey(x) === key) : null;
+  if (!now || now.name === name) { delete ui.names[key]; return; }
   act("PATCH", wrestlerUrl(r, w), { name }).then((out) => {
     if (!out) return; // kept as typed; the error was shown
     if (key in ui.names && ui.names[key].trim() === name && !ui.nameTimers[key]) delete ui.names[key];
