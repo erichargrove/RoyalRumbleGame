@@ -6,8 +6,49 @@ enter, and taps counters as eliminations happen. The app does the scoring and
 keeps a history of every Rumble with all-time totals.
 
 The spec is [PLAN.md](PLAN.md). This is being built in steps; so far there is
-the core (scoring, data model, dealing and the data file) and the HTTP API.
-The screens and the one-command launcher come in later steps.
+the core (scoring, data model, dealing and the data file), the HTTP API and
+the screens. The one-command launcher comes in the next step; until then,
+start it with uvicorn (see Development).
+
+![The live screen](docs/screenshots/live.png)
+
+## Screens
+
+It is a desktop web page for one computer that both players share (no phone
+layout). The theme picker at the top has the same themes as SaltyBet (Nord,
+Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
+
+- **First run** asks for the two player names. They can be renamed later on
+  the Home screen.
+- **Home** starts a new Rumble: the event name (required, e.g. "Royal Rumble
+  1997"; a "Same as last" shortcut fills in the previous one for the other
+  Rumble of that night), the entrant count (10 to 60, with 20/30/40 shortcuts)
+  and an optional label (Men's, Women's or anything else).
+- **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
+  change the entrant count (deals again), or discard. **Start Rumble** locks
+  the numbers.
+- **Live** shows the event name and label (both editable at the top) and has
+  a panel per player with the running total, and a card per
+  wrestler: entry number, name (type it when they come out; it saves as you
+  type), the **+ Elimination** and **+ (opponent)'s wrestler** buttons with a
+  **−** to take one back, and the Final four, Winner and Non-roster ticks.
+  Hover over a wrestler's points to see where they come from. **Finish
+  Rumble** is enabled once a winner is ticked.
+- **History** shows all-time totals per player (Rumbles won, total points,
+  average, and how often their wrestler won the Rumble), then the finished
+  Rumbles grouped by event: each event with both players' points for it (and
+  who is ahead), then each of its Rumbles (e.g. Men's and Women's) with their
+  scores. Click one to see its final card, read-only; its event name and
+  label can still be corrected there, and **Reopen…** makes it live again to
+  fix a mistake.
+
+Clicks are sent one at a time in order, so quick taps on a counter all count.
+If the data file can't be loaded, or another copy of the app is already using
+it, the page says so and offers what can be done (start over, try again).
+
+| Setup | History |
+| --- | --- |
+| ![Setup](docs/screenshots/setup.png) | ![History](docs/screenshots/history.png) |
 
 ## Scoring
 
@@ -109,5 +150,14 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m unittest discover tests
 ```
+
+To try the page before the launcher exists:
+
+```sh
+ROYALRUMBLE_DATA_FILE=/tmp/rumble-test.json \
+  .venv/bin/uvicorn --factory royalrumble.app:create_app --host 127.0.0.1 --port 8765
+```
+
+then open <http://127.0.0.1:8765/>.
 
 The tests only ever use temporary folders, never your real data file.

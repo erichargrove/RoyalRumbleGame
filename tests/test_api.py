@@ -116,6 +116,7 @@ class StateTest(ApiTest):
         self.assertEqual(s["limits"]["default_entrants"], 30)
         self.assertEqual(s["points"]["winner"], 10)
         self.assertEqual(s["totals"]["rumbles"], 0)
+        self.assertEqual(s["last_event"], "")
         self.assertFalse(os.path.exists(self.path))  # nothing saved yet
 
     def test_health(self):
@@ -129,6 +130,58 @@ class StateTest(ApiTest):
         r = c.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers["x-frame-options"], "DENY")
+
+
+class FrontendTest(ApiTest):
+
+    def test_page_and_assets_served(self):
+        c = self.client()
+        page = c.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("/static/app.js", page.text)
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        for name in ("app.js", "style.css", "themes.css"):
+            r = c.get(f"/static/{name}")
+            self.assertEqual(r.status_code, 200, name)
+            self.assertEqual(r.headers["x-frame-options"], "DENY")
+            self.assertEqual(r.headers["cache-control"], "no-cache")
+
+    def test_static_content_types_are_fixed(self):
+        # On Windows mimetypes can say text/plain for .js and .css (from
+        # the registry); with nosniff the page would then never load.
+        c = self.client()
+        expected = {"/": "text/html; charset=utf-8",
+                    "/static/app.js": "text/javascript; charset=utf-8",
+                    "/static/style.css": "text/css; charset=utf-8",
+                    "/static/themes.css": "text/css; charset=utf-8"}
+        with mock.patch("starlette.responses.guess_type",
+                        return_value=("text/plain", None)):
+            for url, ctype in expected.items():
+                r = c.get(url)
+                self.assertEqual(r.status_code, 200, url)
+                self.assertEqual(r.headers["content-type"], ctype, url)
+                self.assertEqual(r.headers["x-content-type-options"],
+                                 "nosniff")
+
+    def test_unchanged_asset_is_revalidated(self):
+        c = self.client()
+        r = c.get("/static/app.js")
+        again = c.get("/static/app.js",
+                      headers={"if-none-match": r.headers["etag"]})
+        self.assertEqual(again.status_code, 304)
+        self.assertEqual(again.headers["cache-control"], "no-cache")
+
+    def test_no_path_traversal(self):
+        c = self.client()
+        for url in ("/static/%2e%2e/app.py", "/static/..%2fapp.py",
+                    "/static/%2e%2e%2fapp.py", "/static/..%5capp.py",
+                    "/static/%2e%2e/%2e%2e/pyproject.toml",
+                    "/static//etc/passwd"):
+            r = c.get(url)
+            # The URL really reached the server with the dots in it.
+            self.assertIn("static/", str(r.request.url), url)
+            self.assertEqual(r.status_code, 404, url)
+            self.assertNotIn("create_app", r.text)
 
 
 class PlayersApiTest(ApiTest):
@@ -187,6 +240,26 @@ class RumbleApiTest(GameApiTest):
         out = self.ok(self.c.get("/api/state"))
         self.assertEqual(out["current"]["event"], "Royal Rumble 1997")
         self.assertEqual(out["limits"]["max_event"], 60)
+        self.assertEqual(out["last_event"], "Royal Rumble 1997")
+
+    def finish(self, event, label=""):
+        r = self.live(event=event, label=label)
+        n = self.numbers(r, 0)[0]
+        self.ok(self.patch(r, 0, n, winner=True))
+        return self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))
+
+    def test_last_event_is_the_newest_rumble(self):
+        self.finish("Royal Rumble 1997")
+        self.finish("Royal Rumble 1998")
+        out = self.finish("Royal Rumble 1997", "Women's")
+        # The newest Rumble wins, not the most common or the first event.
+        self.assertEqual(out["state"]["last_event"], "Royal Rumble 1997")
+        r = self.create(event="Backyard Rumble")
+        state = self.ok(self.c.get("/api/state"))
+        self.assertEqual(state["last_event"], "Backyard Rumble")
+        # Discarding it falls back to the newest one left.
+        out = self.ok(self.c.delete(f"/api/rumbles/{r['id']}"))
+        self.assertEqual(out["state"]["last_event"], "Royal Rumble 1997")
 
     def test_history_grouped_by_event(self):
         for label, winner in (("Men's", 0), ("Women's", 1)):
@@ -402,7 +475,7 @@ class WrestlerApiTest(GameApiTest):
 
     def test_history(self):
         self.ok(self.elim(self.r, 0, self.a, "opponent"))
-        self.ok(self.patch(self.r, 1, self.x, winner=True))
+        self.ok(self.patch(self.r, 1, self.x, winner=True, name="Champ"))
         h = self.ok(self.c.get("/api/history"))
         self.assertEqual(h["rumbles"], [])
         self.ok(self.c.post(f"/api/rumbles/{self.r['id']}/finish"))
@@ -412,12 +485,20 @@ class WrestlerApiTest(GameApiTest):
         self.assertEqual(row["scores"], [2, 15])
         self.assertEqual(row["leader"], 1)
         self.assertEqual(row["winner"], {"player": 1, "number": self.x})
+        self.assertEqual(row["winner_name"], "Champ")
         p0, p1 = h["totals"]["players"]
         self.assertEqual((p0["games_won"], p1["games_won"]), (0, 1))
         self.assertEqual((p0["total_points"], p1["total_points"]), (2, 15))
         self.assertEqual(p1["rumble_winners"], 1)
         detail = self.ok(self.c.get(f"/api/rumbles/{self.r['id']}"))
         self.assertEqual(detail["scores"], [2, 15])
+
+    def test_history_winner_without_a_name(self):
+        self.ok(self.patch(self.r, 0, self.a, winner=True))
+        self.ok(self.c.post(f"/api/rumbles/{self.r['id']}/finish"))
+        row = self.ok(self.c.get("/api/history"))["rumbles"][0]
+        self.assertEqual(row["winner"], {"player": 0, "number": self.a})
+        self.assertEqual(row["winner_name"], "")
 
     def test_save_failure_is_reported(self):
         with mock.patch("os.replace", side_effect=OSError("disk full")):
