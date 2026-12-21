@@ -79,7 +79,8 @@ It is a desktop web page for one computer that both players share (no phone
 layout). The theme picker at the top has the same themes as SaltyBet (Nord,
 Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
 
-- **First run** asks for the two player names. They can be renamed later on
+- **First run** already has the players and Rumbles that ship with the app (see
+  [Bundled Rumbles](#bundled-rumbles)). The players can be renamed later on
   the Home screen.
 - **Home** starts a new Rumble: the event name (required, e.g. "Royal Rumble
   1997"; a "Same as last" shortcut fills in the previous one for the other
@@ -211,6 +212,17 @@ way as SaltyBet's:
 - A symlinked data file is written through, keeping the link; an existing
   file keeps its permissions.
 - `royalrumble.json.lock` makes sure only one copy of the app uses the file.
+
+### Bundled Rumbles
+
+`royalrumble/data/history.json` holds past Rumbles that ship with every
+release, in the same format as the data file. Each start adds the ones your
+data file doesn't have yet; nothing already there is changed, and a Rumble
+is recognised by its dealt numbers, so it is never added twice. If your data
+file has other player names than the bundled ones, nothing is added.
+
+To ship newer Rumbles, copy the finished ones from the `rumbles` list of your
+`royalrumble.json` into it before releasing a new version.
 
 ## Development
 

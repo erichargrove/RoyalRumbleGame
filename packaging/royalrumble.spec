@@ -15,7 +15,9 @@ ROOT = Path(SPECPATH).parent
 a = Analysis(
     [str(ROOT / "packaging" / "run_royalrumble.py")],
     pathex=[str(ROOT)],
-    datas=[(str(ROOT / "royalrumble" / "static"), "royalrumble/static")],
+    datas=[(str(ROOT / "royalrumble" / "static"), "royalrumble/static"),
+           (str(ROOT / "royalrumble" / "data" / "history.json"),
+            "royalrumble/data")],
     # uvicorn picks its event loop, protocols and lifespan by name at runtime.
     hiddenimports=collect_submodules("uvicorn"),
     excludes=["tkinter"],

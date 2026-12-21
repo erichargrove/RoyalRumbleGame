@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "players": [
+    "Eric",
+    "Adam"
+  ],
+  "rumbles": [
+    {
+      "id": 1,
+      "event": "Royal Rumble 1990",
+      "label": "",
+      "created": "2026-12-21T17:00:00Z",
+      "entrants": 30,
+      "status": "finished",
+      "winner": null,
+      "wrestlers": [
+        {
+          "player": 0,
+          "number": 2,
+          "name": "Koko B Ware",
+          "non_roster": false,
+          "eliminations": 0,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 0,
+          "number": 8,
+          "name": "Bret Hart",
+          "non_roster": false,
+          "eliminations": 1,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 0,
+          "number": 14,
+          "name": "Haku",
+          "non_roster": false,
+          "eliminations": 2,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 0,
+          "number": 21,
+          "name": "Ultimate Warrior",
+          "non_roster": false,
+          "eliminations": 6,
+          "opponent_eliminations": 1,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 0,
+          "number": 26,
+          "name": "Shawn Michaels",
+          "non_roster": false,
+          "eliminations": 0,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 1,
+          "number": 4,
+          "name": "Jake the Snake",
+          "non_roster": false,
+          "eliminations": 0,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 1,
+          "number": 11,
+          "name": "Andre the Giant",
+          "non_roster": false,
+          "eliminations": 2,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 1,
+          "number": 17,
+          "name": "Jimmy Snuka",
+          "non_roster": false,
+          "eliminations": 2,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 1,
+          "number": 23,
+          "name": "Tito Santana",
+          "non_roster": false,
+          "eliminations": 0,
+          "opponent_eliminations": 0,
+          "final_four": false,
+          "winner": false
+        },
+        {
+          "player": 1,
+          "number": 29,
+          "name": "Hercules",
+          "non_roster": false,
+          "eliminations": 1,
+          "opponent_eliminations": 0,
+          "final_four": true,
+          "winner": false
+        }
+      ]
+    }
+  ]
+}
