@@ -94,6 +94,10 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   wrestler: entry number, name (type it when they come out; it saves as you
   type), the **+ Elimination** and **+ (opponent)'s wrestler** buttons with a
   **−** to take one back, and the Final four, Winner and Non-roster ticks.
+  The **❌ Eliminated** tick greys a wrestler out once they're thrown out of
+  the match, to see at a glance who you still have in the ring. It never
+  changes any points, and the greyed-out card still works if a count needs
+  fixing.
   Hover over a wrestler's points to see where they come from. **Finish
   Rumble** works with or without a winner ticked (the Rumble may be won by
   a wrestler neither of you has). With no winner ticked it asks first, so a
@@ -177,7 +181,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `DELETE /api/rumbles/{id}` | Discard a Rumble that is still in setup |
 | `POST /api/rumbles/{id}/redeal` | Deal new numbers (setup only) |
 | `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (winner optional) → live again |
-| `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
+| `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?, "out"?}` (`out`: the Eliminated tick, display only) |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
 | `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals) |

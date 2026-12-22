@@ -605,7 +605,10 @@ function wrestlerCard(r, w, readOnly) {
   const key = wkey(w);
   const typed = ui.names[key];
   const pts = S.points;
-  return h("article", { class: `wrestler${w.winner ? " is-winner" : w.final_four ? " is-ff" : ""}`, "data-wrestler": key },
+  // "Eliminated" only greys the card out, to see who is still in the ring;
+  // it never changes the points.
+  return h("article", { class: `wrestler${w.winner ? " is-winner" : w.final_four ? " is-ff" : ""}${w.out ? " is-out" : ""}`,
+    "data-wrestler": key },
     h("div", { class: "w-top" },
       h("div", { class: "w-number", "aria-label": `Entry number ${w.number}` }, `#${w.number}`),
       readOnly
@@ -623,7 +626,8 @@ function wrestlerCard(r, w, readOnly) {
       h("div", { class: "toggles" },
         toggle(r, w, "final_four", "Final four", readOnly, `+${pts.final_four} points`),
         toggle(r, w, "winner", "🏆 Winner", readOnly, `+${pts.winner} points (also final four)`),
-        toggle(r, w, "non_roster", "Non-roster", readOnly, `Celebrity, announcer and so on: +${pts.non_roster} points once`))),
+        toggle(r, w, "non_roster", "Non-roster", readOnly, `Celebrity, announcer and so on: +${pts.non_roster} points once`),
+        toggle(r, w, "out", "❌ Eliminated", readOnly, "Grey this wrestler out once they're eliminated (no effect on points)"))),
     h("div", { class: "w-bottom" },
       counter(r, w, "plain", readOnly),
       counter(r, w, "opponent", readOnly),

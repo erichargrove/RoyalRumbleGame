@@ -240,6 +240,7 @@ class WrestlerChange(Body):
     non_roster: StrictBool | None = None
     final_four: StrictBool | None = None
     winner: StrictBool | None = None
+    out: StrictBool | None = None  # eliminated from the match: display only
 
 
 class Elimination(Body):
