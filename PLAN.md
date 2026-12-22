@@ -116,3 +116,60 @@ Each Rumble is labeled with the event being watched ("Royal Rumble 1997"), so hi
 ## Out of scope for now
 
 Recording who eliminated whom, tracking non-player wrestlers or unassigned numbers, more than two players, accounts or logins, phone or LAN access, automatic wrestler lookups, and internet hosting.
+
+## Ranking (added 2026-12-22, planned for 0.2.0)
+
+Eric and Adam keep one shared, numbered list of the Rumbles they watch, to find the best Rumble of all time. Decisions agreed with Eric on 2026-12-22 (the plan was written by the Planner bot; nothing is built yet).
+
+### Decisions
+
+| Topic | Decision |
+| --- | --- |
+| One list | A single shared ranking for both players, position 1 is the best. |
+| What an entry is | An event name plus an optional Men's/Women's label (the same event/label rules as Rumbles: trimmed, NFC, case-insensitive match). Each event+label pair can appear only once. An entry is linked to a saved Rumble when one exists. Entries for Rumbles never played in the app are allowed and added by typing the event and label on the ranking page. |
+| Linking | An entry stores the id of its linked Rumble. A finished Rumble with the same event and label (case-insensitive) is linked automatically when the entry has no link; if several match, the most recent finished one is used. |
+| Placing | Pick a position number; the Rumble is inserted there and the rest move down. Every row has up/down buttons to reorder later and a remove button. No drag and drop. |
+| Getting there | A **Rank this Rumble** button on the finished result card opens the ranking page with that Rumble waiting to be placed (it shows **View ranking** instead when it is already ranked). A **Ranking** tab in the main navigation is always available to browse, reorder, remove, or add an unplayed Rumble. Ranking later from History is not included. |
+| Row contents | Position, event, label. Linked finished Rumbles also show the winner and both players' scores and open the result card when clicked; unlinked entries show "not played in app". No notes and no dates. |
+| Edits | Renaming the event or label of a linked Rumble updates its ranking entry (the link is by id). Reopening a Rumble changes nothing. Discarding a Rumble keeps the entry as a plain event+label with no link; Eric can remove it by hand. |
+| Bundled ranking | Ships with the app next to the bundled history (`royalrumble/data/ranking.json`). Seeded only when the data file has no `ranking` key at all, so a ranking that is empty because it was cleared stays empty, and a later release never reorders or changes Eric's list. |
+| Bundled list (best first) | 1. Royal Rumble 2025 (Men's); 2. Royal Rumble 1992; 3. Royal Rumble 2004; 4. Royal Rumble 1997; 5. Royal Rumble 1990; 6. Royal Rumble 2024 (Women's). Only 2025 and 2024 have a label; the others have none. Royal Rumble 1990 is already in the bundled history and is linked on first start. |
+| Exports | The ranking is stored in the data file and included in `/api/export.json`. A separate **Ranking CSV** button on the ranking page downloads it. The existing Rumbles CSV is unchanged. |
+| Release | One PR with tests, README and PLAN updates and a version bump to 0.2.0, then the usual release. |
+
+### Data model
+
+A new top-level key in the data file:
+
+```
+"ranking": [
+  {"id": 1, "event": "Royal Rumble 2025", "label": "Men's", "rumble_id": null},
+  {"id": 2, "event": "Royal Rumble 1990", "label": "", "rumble_id": 5}
+]
+```
+
+The list order is the ranking; `id` is a stable counter that never gets reused; `rumble_id` is null when no saved Rumble is linked. Winner and scores are read from the linked Rumble, never copied, so a corrected Rumble can never leave stale numbers in the ranking.
+
+### API
+
+- `GET /api/ranking`: the ordered list with, for linked finished Rumbles, the winner and both scores.
+- `POST /api/ranking`: add an entry `{event, label?, position?, rumble_id?}`; rejects a duplicate event+label, a position outside 1..N+1, or a Rumble that is not finished.
+- `POST /api/ranking/{id}/move`: `{position}` or `{direction: "up" | "down"}`.
+- `DELETE /api/ranking/{id}`.
+- `GET /api/ranking.csv`: position, event, label, winner, both scores.
+- `GET /api/state` tells whether each finished Rumble is ranked, so the result card can show the right button.
+
+### Rules the app should enforce
+
+- Only a finished Rumble can be ranked from the result card; unplayed entries are added from the ranking page.
+- Names go through the same cleaning as event names (length, control characters).
+- Moving, adding, and removing are saved atomically with the same safety rules as the rest of the data file, and an invalid `ranking` section in a data file is treated like any other invalid data (copy kept, nothing saved until Eric chooses to start over).
+- Rename, discard and reopen behave as in the Edits row above.
+
+### Tests and checks
+
+Seeding on a file with no ranking, with an empty ranking, and with a ranking that has changes; the auto-link of 1990; duplicate and out-of-range positions; move up/down at the ends; rename following; discard unlinking; reopen not changing the list; ranking CSV and JSON export; the result card showing Rank vs View ranking. Check the ranking tab and the placing flow in a real browser with screenshots, in a few themes.
+
+### Out of scope
+
+Separate per-player rankings, drag and drop, ranking from History, notes, event dates, ranking in the existing Rumbles CSV, and per-Rumble history of ranking changes.
