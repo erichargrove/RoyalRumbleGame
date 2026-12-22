@@ -1,23 +1,46 @@
-"""The Rumbles that ship with the app (``data/history.json``).
+"""The Rumbles and the ranking that ship with the app (``data/``).
 
 ``data/history.json`` has the same format as the data file. Each start adds
 the bundled Rumbles the player's data file doesn't have yet, so a new
 install, or an update, is caught up. For the ones it does have, only the
 date is corrected (it can't be edited in the app).
+
+``data/ranking.json`` is the shared ranking, best first. It is added only
+to a data file that has never had a ranking (no ``ranking`` key), so a
+ranking that was cleared stays empty and a later release never reorders or
+changes the players' own list.
 """
 
 import copy
 from pathlib import Path
 
-from .game import Game, name_key, validate_data
-from .store import parse_json, say
+from .game import Game, check_ranking, empty_data, name_key, validate_data
+from .store import DataFileError, parse_json, say
 
 HISTORY_FILE = Path(__file__).resolve().parent / "data" / "history.json"
+RANKING_FILE = Path(__file__).resolve().parent / "data" / "ranking.json"
 
 
 def load_bundled(path=HISTORY_FILE):
     """The bundled history, checked like any data file."""
     return validate_data(parse_json(Path(path).read_text(encoding="utf-8")))
+
+
+def load_bundled_ranking(path=RANKING_FILE):
+    """The bundled ranking: a list of ``{"event", "label"}``, best first,
+    checked like the ranking of a data file."""
+    data = parse_json(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.keys() != {"ranking"} \
+            or not isinstance(data["ranking"], list):
+        raise DataFileError("ranking.json must be {\"ranking\": [...]}")
+    entries = data["ranking"]
+    for e in entries:
+        if not isinstance(e, dict) or e.keys() != {"event", "label"}:
+            raise DataFileError("Each bundled ranking entry needs exactly "
+                                "an event and a label")
+    check_ranking({**empty_data(), "ranking": [
+        {"id": i + 1, **e, "rumble_id": None} for i, e in enumerate(entries)]})
+    return [{"event": e["event"], "label": e["label"]} for e in entries]
 
 
 def _deal_key(rumble):
@@ -75,7 +98,9 @@ def add_bundled(game, bundled):
 
 
 def open_game(data_file=None):
-    """Open the game with the bundled Rumbles added (what the app starts)."""
+    """Open the game with the bundled Rumbles and, for a data file that
+    never had a ranking, the bundled ranking added (what the app starts).
+    The Rumbles come first, so the ranking links the bundled ones."""
     game = Game(data_file)
     try:
         added = add_bundled(game, load_bundled())
@@ -83,4 +108,9 @@ def open_game(data_file=None):
             say(f"Added {added} Rumble(s) that come with the app.")
     except Exception as e:  # noqa: BLE001 - the game works without them
         say(f"Could not add the Rumbles that come with the app: {e}")
+    try:
+        if game.seed_ranking(load_bundled_ranking()):
+            say("Added the ranking that comes with the app.")
+    except Exception as e:  # noqa: BLE001 - the game works without it
+        say(f"Could not add the ranking that comes with the app: {e}")
     return game
