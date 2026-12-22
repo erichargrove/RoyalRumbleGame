@@ -1,5 +1,5 @@
 // Royal Rumble Game web UI. Screens: first run (player names), Home (new
-// Rumble), Setup (dealt numbers), Live (scoring) and History. All rules and
+// Rumble), Setup (dealt numbers), Live (scoring), History and Ranking. All rules and
 // all scoring live in the Python backend; this file only renders the state
 // it returns and sends what the players click.
 
@@ -75,18 +75,25 @@ async function api(method, url, json) {
 
 let S = null;                   // last state from the server
 const ui = {
-  tab: "rumble",                // rumble | history (kept in the URL hash)
+  tab: "rumble",                // rumble | history | ranking (kept in the URL hash)
   historyOpen: null,            // id of the past Rumble shown in History
   history: null,                // last /api/history reply
   detail: null,                 // last /api/rumbles/{id} reply for historyOpen
   historyStale: true,
+  ranking: null,                // last ranking list from the server
+  rankingStale: true,
+  placing: null,                // id of the Rumble waiting to be placed (#ranking/place/{id})
+  placeRumble: null,            // last /api/rumbles/{id} reply for placing
+  placePos: null,               // position typed for it
+  rankAdd: { event: "", label: "", position: "" },  // the "add an unplayed Rumble" form
+  rankMoved: null,              // id of the entry just added or moved (highlighted)
   names: {},                    // "player:number" -> wrestler name being typed
   nameTimers: {},
   playerDraft: null,            // [a, b] while the player names form is open
   newRumble: { event: "", entrants: null, label: "" },
   setupEntrants: null,          // entrant count typed on the Setup screen
   meta: {},                     // "id:event" / "id:label" -> text being typed
-  confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish"
+  confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish" | "remove:{id}"
   celebrate: null,              // id of the Rumble just finished (result card)
   celebrateSaved: true,         // whether finishing it was saved
   dismissed: new Set(),
@@ -136,6 +143,7 @@ function act(method, url, json, okText) {
 function setState(state) {
   S = state;
   ui.historyStale = true;
+  ui.rankingStale = true;
   const r = S.current;
   // A discard or reopen question belongs to one Rumble in one state;
   // don't carry it over to the next Rumble.
@@ -177,8 +185,12 @@ function setupThemes() {
 // ------------------------------------------------------------------ routing
 
 function readHash() {
-  const [tab, id] = location.hash.replace(/^#/, "").split("/");
-  ui.tab = tab === "history" ? "history" : "rumble";
+  const [tab, id, placeId] = location.hash.replace(/^#/, "").split("/");
+  ui.tab = ["history", "ranking"].includes(tab) ? tab : "rumble";
+  const placing = ui.tab === "ranking" && id === "place" && /^\d+$/.test(placeId || "") ? Number(placeId) : null;
+  if (placing !== ui.placing) { ui.placeRumble = null; ui.placePos = null; }
+  ui.placing = placing;
+  if (ui.tab === "ranking") ui.rankingStale = true; else ui.rankMoved = null;
   const open = ui.tab === "history" && /^\d+$/.test(id || "") ? Number(id) : null;
   if (open !== ui.historyOpen) {
     ui.detail = null;
@@ -200,6 +212,18 @@ async function loadHistory() {
   } catch (e) {
     flash(e.message, "error");
     if (ui.historyOpen != null) ui.detail = { error: e.message };
+  }
+  render();
+}
+
+async function loadRanking() {
+  ui.rankingStale = false;
+  try {
+    ui.ranking = (await api("GET", "/api/ranking")).ranking;
+    if (ui.placing != null) ui.placeRumble = await api("GET", `/api/rumbles/${ui.placing}`);
+  } catch (e) {
+    flash(e.message, "error");
+    if (ui.placing != null && !ui.placeRumble) ui.placeRumble = { error: e.message };
   }
   render();
 }
@@ -252,11 +276,12 @@ function render() {
   if (!st.ready) view = renderBlocked();
   else if (!S.players.length) view = renderFirstRun();
   else if (ui.tab === "history") view = renderHistory();
+  else if (ui.tab === "ranking") view = renderRanking();
   else if (!S.current) view = renderHome();
   else if (S.current.status === "setup") view = renderSetup(S.current);
   else view = renderLive(S.current);
   app.dataset.view = !st.ready ? "blocked" : !S.players.length ? "first-run"
-    : ui.tab === "history" ? "history" : S.current ? S.current.status : "home";
+    : ui.tab !== "rumble" ? ui.tab : S.current ? S.current.status : "home";
   app.replaceChildren(...[view].flat().filter(Boolean));  // null would show as text
 
   if (key) {
@@ -782,6 +807,10 @@ function resultCard(r) {
           h("strong", {}, "Not saved yet! "),
           "The result is kept while the app runs and is saved with the next change that works. See the message above.")),
     h("div", { class: "result-actions" },
+      (S.ranked_rumbles || []).includes(r.id)
+        ? h("a", { class: "btn", href: "#ranking", "data-rank": "view" }, "🏅 View ranking")
+        : h("a", { class: "btn", href: `#ranking/place/${r.id}`, "data-rank": "rank",
+          title: "Put it in your shared ranking of Rumbles" }, "🏅 Rank this Rumble"),
       h("a", { class: "btn primary big", href: "#rumble" }, "New Rumble"),
       h("a", { class: "btn", href: "#history" }, "All Rumbles")));
 }
@@ -846,6 +875,194 @@ function renderHistoryDetail() {
           reopenUi))),
     playerPanels(r, true),
   ];
+}
+
+// ------------------------------------------------------------------ ranking
+
+const entryName = (e) => (e.label ? `${e.event} · ${e.label}` : e.event);
+
+/** A ranking change; the reply carries the new list. */
+function rankingAct(method, url, json, okText) {
+  return act(method, url, json, okText).then((out) => {
+    if (out && out.ranking) { ui.ranking = out.ranking; ui.rankingStale = false; render(); }
+    return out;
+  });
+}
+
+function positionProblem(text, last) {
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= last ? null : `The position must be a whole number from 1 to ${last}.`;
+}
+
+/** The Rumble from "Rank this Rumble", waiting for its position. */
+function renderPlacing(list) {
+  const r = ui.placeRumble;
+  const cancel = h("a", { class: "btn", href: "#ranking" }, "Cancel");
+  if (!r) return h("section", { class: "card place-card" }, "Loading…");
+  if (r.error) return h("section", { class: "card place-card" }, h("p", { class: "detail" }, r.error), cancel);
+  const ranked = list.find((e) => e.rumble_id === r.id);
+  if (ranked) {
+    return h("section", { class: "card place-card" },
+      h("p", {}, h("strong", {}, entryName(r)), ` is ranked #${ranked.position}.`),
+      h("a", { class: "btn", href: "#ranking" }, "OK"));
+  }
+  if (r.status !== "finished") {
+    return h("section", { class: "card place-card" },
+      h("p", {}, "Only a finished Rumble can be ranked. Finish it first."), cancel);
+  }
+  const last = list.length + 1;
+  const pos = ui.placePos ?? String(last);
+  const place = async () => {
+    const problem = positionProblem(pos, last);
+    if (problem) { flash(problem, "error"); return; }
+    const out = await rankingAct("POST", "/api/ranking", { rumble_id: r.id, position: Number(pos) }, `Ranked #${pos}.`);
+    if (out) {
+      const e = out.ranking.find((x) => x.rumble_id === r.id);
+      ui.rankMoved = e ? e.id : null;
+      go("#ranking");
+    }
+  };
+  return h("section", { class: "card place-card" },
+    h("div", { class: "place-text" },
+      h("div", { class: "result-event" }, "Rank this Rumble"),
+      h("h2", { class: "place-title" }, entryName(r)),
+      h("p", { class: "muted" }, list.length
+        ? "Pick its place: 1 is the best of all time. The ones from there down move down one."
+        : "It is the first one in your ranking.")),
+    h("div", { class: "place-actions" },
+      h("label", { class: "inline-field" }, h("span", { class: "muted" }, "Position"),
+        h("input", { type: "number", class: "entrants", min: 1, max: last, step: 1, value: pos,
+          "data-key": "place-position", "aria-label": "Position in the ranking",
+          oninput: (e) => { ui.placePos = e.target.value; render(); },
+          onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); place(); } } })),
+      list.length ? h("button", { type: "button", class: `chip${pos === "1" ? " on" : ""}`,
+        onclick: () => { ui.placePos = "1"; render(); } }, "Top") : null,
+      list.length ? h("button", { type: "button", class: `chip${pos === String(last) ? " on" : ""}`,
+        onclick: () => { ui.placePos = String(last); render(); } }, "Bottom") : null,
+      h("button", { class: "btn primary big", type: "button", onclick: place }, `Place at #${positionProblem(pos, last) ? "?" : Number(pos)}`),
+      cancel));
+}
+
+function renderRanking() {
+  if (ui.rankingStale || !ui.ranking) {
+    if (ui.rankingStale) loadRanking();
+    if (!ui.ranking) return h("section", { class: "card" }, "Loading…");
+  }
+  const list = ui.ranking;
+  const players = S.players;
+  const placingOk = ui.placing != null && ui.placeRumble && !ui.placeRumble.error
+    && ui.placeRumble.status === "finished" && !list.some((e) => e.rumble_id === ui.placing);
+  const previewAt = placingOk && !positionProblem(ui.placePos ?? String(list.length + 1), list.length + 1)
+    ? Number(ui.placePos ?? list.length + 1) : null;
+  const previewRow = () => h("tr", { class: "rank-preview", "aria-hidden": "true" },
+    h("td", { class: "rank-pos" }, `#${previewAt}`),
+    h("td", { colspan: 6 }, `${entryName(ui.placeRumble)} goes here`));
+
+  const row = (e) => {
+    const r = e.rumble;
+    const open = r ? () => go(`#history/${e.rumble_id}`) : null;
+    const stop = (fn) => (ev) => { ev.stopPropagation(); fn(); };
+    const confirming = ui.confirm === `remove:${e.id}`;
+    let result;
+    if (!r) result = [h("td", { colspan: 3, class: "muted" }, "not played in app")];
+    else if (r.status !== "finished") result = [h("td", { colspan: 3, class: "muted" }, "reopened, not finished yet")];
+    else {
+      const win = r.winner ? `#${r.winner.number}${r.winner_name ? ` ${r.winner_name}` : ""} (${players[r.winner.player]})` : h("span", { class: "muted" }, "neither player's wrestler");
+      result = [
+        h("td", {}, win),
+        h("td", { class: `num${r.leader === 0 ? " win" : ""}` }, String(r.scores[0])),
+        h("td", { class: `num${r.leader === 1 ? " win" : ""}` }, String(r.scores[1])),
+      ];
+    }
+    return h("tr", {
+      class: `rank-row${open ? " row-link" : ""}${ui.rankMoved === e.id ? " just-moved" : ""}${e.position <= 3 ? ` podium podium-${e.position}` : ""}`,
+      "data-entry": e.id, tabindex: open ? 0 : null, title: open ? "Open its final card" : null,
+      onclick: open, onkeydown: open ? (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) open(); } : null },
+      // While placing, the rows below the new one show where they will be.
+      h("td", { class: "rank-pos" }, `#${previewAt != null && e.position >= previewAt ? e.position + 1 : e.position}`),
+      h("td", { class: "rank-event" }, h("span", { class: "event-name" }, e.event)),
+      h("td", {}, e.label ? h("span", { class: "label-tag" }, e.label) : null),
+      result,
+      h("td", { class: "rank-actions" }, confirming
+        ? h("div", { class: "confirm-inline" },
+          h("span", { class: "confirm-text" }, "Remove?"),
+          h("button", { class: "btn small danger", type: "button",
+            onclick: stop(() => rankingAct("DELETE", `/api/ranking/${e.id}`, undefined, `Removed ${entryName(e)}.`)
+              .then(() => { ui.confirm = null; render(); })) }, "Remove"),
+          h("button", { class: "btn small", type: "button", onclick: stop(() => { ui.confirm = null; render(); }) }, "Keep"))
+        : [
+          h("button", { class: "icon-btn", type: "button", disabled: e.position === 1, title: "Move up",
+            "aria-label": `Move ${entryName(e)} up`,
+            onclick: stop(() => { ui.rankMoved = e.id; rankingAct("POST", `/api/ranking/${e.id}/move`, { direction: "up" }); }) }, "▲"),
+          h("button", { class: "icon-btn", type: "button", disabled: e.position === list.length, title: "Move down",
+            "aria-label": `Move ${entryName(e)} down`,
+            onclick: stop(() => { ui.rankMoved = e.id; rankingAct("POST", `/api/ranking/${e.id}/move`, { direction: "down" }); }) }, "▼"),
+          h("button", { class: "icon-btn", type: "button", title: "Remove from the ranking",
+            "aria-label": `Remove ${entryName(e)} from the ranking`,
+            onclick: stop(() => { ui.confirm = `remove:${e.id}`; render(); }) }, "✕"),
+        ]));
+  };
+  const rows = [];
+  for (const e of list) {
+    if (previewAt === e.position) rows.push(previewRow());
+    rows.push(row(e));
+  }
+  if (previewAt === list.length + 1) rows.push(previewRow());
+
+  const table = h("section", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Best Rumbles of all time"),
+      h("span", { class: "count" }, plural(list.length, "Rumble")),
+      list.length ? h("a", { class: "btn small", href: "/api/ranking.csv", download: "royal-rumble-ranking.csv",
+        title: "The ranking, best first, for spreadsheets" }, "⬇ Ranking CSV") : null),
+    rows.length ? h("table", { class: "history-table ranking-table" },
+      h("thead", {}, h("tr", {},
+        h("th", { class: "rank-pos" }, "#"), h("th", {}, "Event"), h("th", {}, "Label"),
+        h("th", {}, "Rumble winner"), h("th", { class: "num" }, players[0]), h("th", { class: "num" }, players[1]),
+        h("th", { class: "rank-actions" }, h("span", { class: "sr-only" }, "Actions")))),
+      h("tbody", {}, rows))
+      : h("p", { class: "muted" }, "The ranking is empty. Rank a Rumble from its result card when you finish it, or add one below."));
+
+  const a = ui.rankAdd;
+  const add = async (ev) => {
+    ev.preventDefault();
+    if (!a.event.trim()) { flash("Please enter the event name, e.g. Royal Rumble 1997.", "error"); return; }
+    const body = { event: a.event.trim(), label: a.label.trim() };
+    if (a.position.trim()) {
+      const problem = positionProblem(a.position.trim(), list.length + 1);
+      if (problem) { flash(problem, "error"); return; }
+      body.position = Number(a.position);
+    }
+    const out = await rankingAct("POST", "/api/ranking", body, (o) => {
+      const e = o.ranking.find((x) => x.event.toLowerCase() === body.event.toLowerCase() && x.label.toLowerCase() === body.label.toLowerCase());
+      return e ? `Added at #${e.position}.` : "Added.";
+    });
+    if (out) {
+      const e = out.ranking.find((x) => x.event.toLowerCase() === body.event.toLowerCase() && x.label.toLowerCase() === body.label.toLowerCase());
+      ui.rankMoved = e ? e.id : null;
+      ui.rankAdd = { event: "", label: "", position: "" };
+      render();
+    }
+  };
+  const lim = S.limits;
+  const addForm = h("section", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Add a Rumble")),
+    h("form", { class: "rank-add", onsubmit: add },
+      h("input", { type: "text", class: "event-input", value: a.event, maxlength: lim.max_event, required: true,
+        "data-key": "rank-event", placeholder: "Event, e.g. Royal Rumble 1992", autocomplete: "off",
+        "aria-label": "Event name", oninput: (e) => { a.event = e.target.value; } }),
+      h("input", { type: "text", class: "label-input", value: a.label, maxlength: lim.max_label, "data-key": "rank-label",
+        placeholder: "Label (optional)", autocomplete: "off", "aria-label": "Label",
+        oninput: (e) => { a.label = e.target.value; } }),
+      LABEL_IDEAS.map((l) => h("button", {
+        type: "button", class: `chip${a.label === l ? " on" : ""}`,
+        onclick: () => { a.label = a.label === l ? "" : l; render(); } }, l)),
+      h("input", { type: "number", class: "entrants", min: 1, max: list.length + 1, step: 1, value: a.position,
+        "data-key": "rank-position", placeholder: "last", "aria-label": "Position (optional, default last)",
+        title: "Position (optional; empty puts it last)", oninput: (e) => { a.position = e.target.value; } }),
+      h("button", { class: "btn primary", type: "submit" }, "Add")),
+    h("p", { class: "muted hint" }, "For Rumbles you watched outside the app. One you finish in the app with the same event and label is linked to it."));
+
+  return [ui.placing != null ? renderPlacing(list) : null, table, addForm];
 }
 
 // ----------------------------------------------------------------- presence

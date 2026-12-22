@@ -1,7 +1,8 @@
-"""History export: a JSON copy of everything and a CSV for spreadsheets.
+"""History export: a JSON copy of everything and CSVs for spreadsheets.
 
-Both are built from the data on demand (scores worked out by ``scoring``,
-never stored). The CSV has one row per wrestler of every finished Rumble.
+All are built from the data on demand (scores worked out by ``scoring``,
+never stored). The Rumbles CSV has one row per wrestler of every finished
+Rumble; the ranking CSV one row per ranking entry, best first.
 """
 
 import csv
@@ -9,6 +10,7 @@ import io
 from datetime import datetime
 
 from . import __version__, scoring
+from .game import ranking_rows
 
 CSV_COLUMNS = [
     "rumble_id", "event", "label", "date", "created_utc", "entrants", "player", "number", "wrestler",
@@ -49,7 +51,7 @@ def finished(data):
 
 def to_json(data):
     """Players, every finished Rumble with its scores, the per-event
-    totals and the all-time totals."""
+    totals, the all-time totals and the ranking."""
     players = data["players"]
     rumbles = []
     for r in finished(data):
@@ -65,7 +67,8 @@ def to_json(data):
     return {"app": "royalrumble", "version": __version__,
             "players": list(players), "rumbles": rumbles,
             "events": scoring.event_totals(data["rumbles"]),
-            "totals": scoring.all_time_totals(data["rumbles"])}
+            "totals": scoring.all_time_totals(data["rumbles"]),
+            "ranking": ranking_rows(data)}
 
 
 def to_csv(data, tz=None):
@@ -87,4 +90,33 @@ def to_csv(data, tz=None):
                 w["eliminations"], w["opponent_eliminations"],
                 w["final_four"], w["winner"], scoring.wrestler_points(w),
                 scores[w["player"]], won_by)])
+    return out.getvalue()
+
+
+def ranking_csv(data):
+    """The ranking as CSV text, best first. Winner and scores are filled
+    in for entries linked to a finished Rumble; ``rumble_winner`` is the
+    winning wrestler (blank when neither player had them)."""
+    players = data["players"] or ["Player 1", "Player 2"]
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow([_cell(v) for v in (
+        "position", "event", "label", "played_in_app", "rumble_winner",
+        "rumble_winner_player", f"{players[0]} points",
+        f"{players[1]} points", "won_by")])
+    for row in ranking_rows(data):
+        r = row["rumble"]
+        if r is None or r["status"] != "finished":
+            result = ["", "", "", "", ""]
+        else:
+            win = r["winner"]
+            result = [
+                "" if win is None else
+                f"#{win['number']} {r['winner_name']}".strip(),
+                "" if win is None else players[win["player"]],
+                r["scores"][0], r["scores"][1],
+                "tie" if r["leader"] is None else players[r["leader"]]]
+        writer.writerow([_cell(v) for v in (
+            row["position"], row["event"], row["label"],
+            row["rumble"] is not None, *result)])
     return out.getvalue()

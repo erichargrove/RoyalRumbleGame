@@ -2,8 +2,9 @@
 
 A two-player scoring game for watching a Royal Rumble together. Each player is
 dealt 5 random entry numbers, types in the wrestler behind each one as they
-enter, and taps counters as eliminations happen. The app does the scoring and
-keeps a history of every Rumble with all-time totals.
+enter, and taps counters as eliminations happen. The app does the scoring,
+keeps a history of every Rumble with all-time totals, and keeps the players'
+shared ranking of the best Rumbles of all time.
 
 The spec is [PLAN.md](PLAN.md). It runs on your own computer as a small local
 web app (Python + FastAPI, plain JavaScript and CSS) and opens in your browser.
@@ -99,7 +100,9 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   a wrestler neither of you has). With no winner ticked it asks first, so a
   stray tap doesn't end the match. It shows the final card with
   the result (and a little confetti, unless your system asks for reduced
-  motion).
+  motion), and a **Rank this Rumble** button that opens the ranking with
+  that Rumble waiting to be placed (**View ranking** when it is ranked
+  already).
 - **History** shows all-time totals per player (Rumbles won, total points,
   average, and how often their wrestler won the Rumble), then the finished
   Rumbles grouped by event: each event with both players' points for it (and
@@ -110,6 +113,15 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   **⬇ CSV** downloads one row per wrestler of every finished Rumble (for
   spreadsheets; `date` is the local date shown in History, `created_utc` the
   stored time); **⬇ JSON** downloads everything with scores and totals.
+- **Ranking** is the one list both players share of the best Rumbles of all
+  time, #1 the best. Each row is an event and its optional label; a Rumble
+  played in the app also shows its Rumble winner and both players' scores,
+  and clicking it opens its final card. Others say "not played in app".
+  When placing a Rumble, type its position (or **Top**/**Bottom**): it goes
+  in there and the rest move down (a dashed row shows where). **▲**/**▼**
+  move a row, **✕** removes it (after asking). **Add a Rumble** adds one you
+  watched outside the app, at a position or last. **⬇ Ranking CSV**
+  downloads the list.
 
 Clicks are sent one at a time in order, so quick taps on a counter all count.
 If the data file can't be loaded, or another copy of the app is already using
@@ -118,6 +130,8 @@ it, the page says so and offers what can be done (start over, try again).
 | Setup | History |
 | --- | --- |
 | ![Setup](docs/screenshots/setup.png) | ![History](docs/screenshots/history.png) |
+
+![The ranking](docs/screenshots/ranking.png)
 
 ## Scoring
 
@@ -157,6 +171,16 @@ mistake never leaves a stale total. All of it lives in
   winner is ticked. One winner per Rumble, at most four in the final four.
 - A Rumble can be finished without a winner: the winner tick is only for
   the +10 bonus when one of your wrestlers wins.
+- The ranking has each event+label pair once (case doesn't matter), with the
+  same name rules as Rumbles. Only a finished Rumble can be ranked from its
+  result card; positions run from 1 to one past the last.
+- A ranking entry is linked to its Rumble by id, and winner and scores are
+  read from the Rumble, never copied. An entry without a link is linked
+  automatically to a finished Rumble with the same event and label (the most
+  recent one if several match), e.g. when you finish a Rumble that is
+  already on the list. Renaming a ranked Rumble renames its entry (refused
+  if another entry already has the new name); reopening it changes nothing;
+  an entry whose Rumble is gone keeps its event and label without a link.
 
 ## API
 
@@ -169,7 +193,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 
 | Method and path | What it does |
 | --- | --- |
-| `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file |
+| `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file, `ranked_rumbles` (ids of the Rumbles in the ranking) |
 | `POST /api/players` | `{"names": [a, b]}`: set or rename the two players |
 | `POST /api/rumbles` | `{"event": "Royal Rumble 1997", "entrants": 30, "label": ""}`: create a Rumble and deal the numbers (`event` required, the others optional) |
 | `GET /api/rumbles/{id}` | One Rumble with its points |
@@ -180,7 +204,12 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?}` |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
-| `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals) |
+| `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals and the ranking) |
+| `GET /api/ranking` | The ranking, best first: `position`, `id`, `event`, `label`, `rumble_id` and, for a linked Rumble, `rumble` (status, scores, leader, winner) |
+| `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking` too |
+| `POST /api/ranking/{id}/move` | `{"position": n}` or `{"direction": "up" \| "down"}` |
+| `DELETE /api/ranking/{id}` | Remove an entry (its Rumble stays in History) |
+| `GET /api/ranking.csv` | Download the ranking: position, event, label, played in app, Rumble winner, both players' points, who won |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
@@ -224,6 +253,19 @@ file has other player names than the bundled ones, nothing is added.
 To ship newer Rumbles, copy the finished ones from the `rumbles` list of your
 `royalrumble.json` into it before releasing a new version.
 
+### Bundled ranking
+
+`royalrumble/data/ranking.json` is the ranking that ships with the app
+(`{"ranking": [{"event": ..., "label": ...}, ...]}`, best first). It is added
+only to a data file that has no `ranking` key at all (a new install, or a
+data file from 0.1.x), after the bundled Rumbles, so Royal Rumble 1990 is
+linked straight away. A ranking you emptied stays empty, and a later release
+never reorders or changes your list.
+
+The data file keeps the ranking in its `ranking` list (the order is the
+ranking) and `ranking_next_id`, so an entry's id is never used again. A data
+file with a ranking can't be opened by 0.1.x versions of the app.
+
 ## Development
 
 ```sh
@@ -253,7 +295,8 @@ can't build for another OS, so each one is built on its own OS:
 
 This builds `dist/RoyalRumble/`, runs `packaging/smoke_test.py` on the built
 program (it starts it without a console on a temporary data file, checks the
-page, static files, saving, a second launch, Quit and the lock), then packs it
+page, static files, the bundled history and ranking, saving, a second launch,
+Quit and the lock), then packs it
 as `dist/RoyalRumble-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
 (Linux). `--no-test` skips the smoke test.
 

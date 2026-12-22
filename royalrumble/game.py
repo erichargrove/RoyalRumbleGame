@@ -36,6 +36,12 @@ WRESTLER_KEYS = {"player", "number", "name", "non_roster", "eliminations",
 RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner",
                "wrestlers"}
 TOP_KEYS = {"version", "players", "rumbles"}
+# Optional top-level keys. A data file without "ranking" has never had a
+# ranking, so the bundled one is added (see history.seed_ranking); an empty
+# list is a ranking that was cleared and stays empty.
+OPTIONAL_TOP_KEYS = {"ranking", "ranking_next_id"}
+RANKING_KEYS = {"id", "event", "label", "rumble_id"}
+MOVE_DIRECTIONS = ("up", "down")
 
 
 class GameError(StoreError):
@@ -106,6 +112,11 @@ def clean_event(event):
 
 def name_key(name):
     return unicodedata.normalize("NFC", name.casefold())
+
+
+def rank_key(event, label):
+    """Event+label pairs that differ only in case are one ranking entry."""
+    return (name_key(event), name_key(label))
 
 
 # ------------------------------------------------------------------ dealing
@@ -233,9 +244,51 @@ def check_rumble(r, what="rumble"):
                  f"{what}: still in setup but already has results")
 
 
+def check_ranking(data):
+    """Raise DataFileError unless the optional ranking section is valid."""
+    if "ranking_next_id" in data:
+        _require("ranking" in data, "ranking_next_id is set but no ranking")
+    if "ranking" not in data:
+        return
+    ranking = data["ranking"]
+    _require(isinstance(ranking, list), "ranking must be a list")
+    rumbles = {r["id"]: r for r in data["rumbles"]}
+    ids, keys, linked = set(), set(), set()
+    for i, e in enumerate(ranking):
+        what = f"ranking entry #{i + 1}"
+        _check_keys(e, RANKING_KEYS, what)
+        _require(_is_int(e["id"]) and e["id"] >= 1, f"{what}: bad id")
+        _require(e["id"] not in ids, f"ranking id {e['id']} is used twice")
+        ids.add(e["id"])
+        _check_text(e["event"], MAX_EVENT, f"{what}: event", allow_empty=False)
+        _check_text(e["label"], MAX_LABEL, f"{what}: label")
+        _require(e["event"] == e["event"].strip()
+                 and e["label"] == e["label"].strip(),
+                 f"{what}: event and label must be trimmed")
+        key = rank_key(e["event"], e["label"])
+        _require(key not in keys,
+                 f"{what}: {e['event']!r} {e['label']!r} is ranked twice")
+        keys.add(key)
+        rid = e["rumble_id"]
+        if rid is not None:
+            _require(_is_int(rid) and rid in rumbles,
+                     f"{what}: rumble_id {rid!r} is not a saved Rumble")
+            _require(rid not in linked, f"{what}: Rumble {rid} is ranked twice")
+            linked.add(rid)
+            r = rumbles[rid]
+            _require(e["event"] == r["event"] and e["label"] == r["label"],
+                     f"{what}: event and label differ from Rumble {rid}")
+    if "ranking_next_id" in data:
+        next_id = data["ranking_next_id"]
+        _require(_is_int(next_id) and next_id > max(ids, default=0),
+                 "ranking_next_id must be more than every ranking id")
+
+
 def validate_data(data):
     """The loaded JSON if it is a valid data file, else DataFileError."""
-    _check_keys(data, TOP_KEYS, "The data file")
+    _require(isinstance(data, dict), "The data file must be an object")
+    _check_keys({k: v for k, v in data.items() if k not in OPTIONAL_TOP_KEYS},
+                TOP_KEYS, "The data file")
     _require(data["version"] == DATA_VERSION and _is_int(data["version"]),
              f"Unknown data file version {data['version']!r}")
     players = data["players"]
@@ -257,7 +310,64 @@ def validate_data(data):
     _require(sum(r["status"] != "finished" for r in rumbles) <= 1,
              "More than one Rumble is unfinished")
     _require(players or not rumbles, "Rumbles exist but no players are set")
+    check_ranking(data)
     return data
+
+
+def relink_ranking(data):
+    """Keep the ranking in step with the Rumbles (run on every change).
+
+    - An entry whose Rumble no longer exists (discarded) keeps its event
+      and label and loses the link.
+    - A linked entry takes its Rumble's event and label, so a renamed
+      Rumble is renamed in the ranking too (the link is by id).
+    - An entry without a link is linked to the finished Rumble with the
+      same event and label (case-insensitive) that no other entry has;
+      if several match, the most recent one (highest id).
+    """
+    ranking = data.get("ranking")
+    if not ranking:
+        return
+    rumbles = {r["id"]: r for r in data["rumbles"]}
+    for e in ranking:
+        r = rumbles.get(e["rumble_id"])
+        if r is None:
+            e["rumble_id"] = None
+        else:
+            e["event"], e["label"] = r["event"], r["label"]
+    linked = {e["rumble_id"] for e in ranking if e["rumble_id"] is not None}
+    for e in ranking:
+        if e["rumble_id"] is not None:
+            continue
+        key = rank_key(e["event"], e["label"])
+        match = max((r for r in data["rumbles"]
+                     if r["status"] == "finished" and r["id"] not in linked
+                     and rank_key(r["event"], r["label"]) == key),
+                    key=lambda r: r["id"], default=None)
+        if match is not None:
+            e["rumble_id"] = match["id"]
+            e["event"], e["label"] = match["event"], match["label"]
+            linked.add(match["id"])
+
+
+def ranking_rows(data):
+    """The ranking as shown and exported, best first: each entry with its
+    ``position`` and, for a linked Rumble, what is read from it (status,
+    scores, leader, winner), never copied, so it can't go stale."""
+    rumbles = {r["id"]: r for r in data["rumbles"]}
+    rows = []
+    for i, e in enumerate(data.get("ranking", [])):
+        row = {"position": i + 1, **e, "rumble": None}
+        r = rumbles.get(e["rumble_id"])
+        if r is not None:
+            scores = scoring.rumble_scores(r)
+            won = next((w for w in r["wrestlers"] if w["winner"]), None)
+            row["rumble"] = {
+                "status": r["status"], "scores": scores,
+                "leader": scoring.leader(scores), "winner": r["winner"],
+                "winner_name": won["name"] if won else ""}
+        rows.append(row)
+    return rows
 
 
 def empty_data():
@@ -318,6 +428,7 @@ class Game:
             raise GameError(reason)
         work = copy.deepcopy(self.store.data)
         result = fn(work)
+        relink_ranking(work)
         validate_data(work)  # Never keep data the loader would refuse.
         self.store.data = work
         return result, self.store.save()
@@ -443,6 +554,7 @@ class Game:
                 r["event"] = event
             if label is not None:
                 r["label"] = label
+            self._check_rename_in_ranking(data, r)
             if entrants is not None and entrants != r["entrants"]:
                 self._in_status(r, "setup",
                                 action="change the number of entrants")
@@ -596,3 +708,150 @@ class Game:
             w["eliminations"], w["opponent_eliminations"] = elims, opp
             return w
         return self._change(apply)
+
+    # ---------------------------------------------------------- ranking
+
+    def ranking(self):
+        """The shared ranking, best first (see ``ranking_rows``)."""
+        return ranking_rows(self.data)
+
+    def ranked_rumbles(self):
+        """Ids of the Rumbles that have a ranking entry."""
+        return sorted(e["rumble_id"] for e in self.data.get("ranking", [])
+                      if e["rumble_id"] is not None)
+
+    @staticmethod
+    def _check_rename_in_ranking(data, r):
+        """A ranked Rumble can't be renamed to another entry's event and
+        label: each pair is ranked only once."""
+        key = rank_key(r["event"], r["label"])
+        ranking = data.get("ranking", [])
+        if not any(e["rumble_id"] == r["id"] for e in ranking):
+            return
+        for e in ranking:
+            if e["rumble_id"] != r["id"] and rank_key(e["event"],
+                                                      e["label"]) == key:
+                name = f"{e['event']} ({e['label']})" if e["label"] \
+                    else e["event"]
+                raise GameError(
+                    f"The ranking already has {name} at #"
+                    f"{ranking.index(e) + 1}, and this Rumble is ranked "
+                    f"too. Remove one of them from the ranking first.")
+
+    @staticmethod
+    def _ranking_entry(data, entry_id):
+        for i, e in enumerate(data.get("ranking", [])):
+            if e["id"] == entry_id:
+                return i, e
+        raise NotFoundError(f"There is no ranking entry {entry_id}.")
+
+    @staticmethod
+    def _check_position(position, last):
+        if not _is_int(position) or not 1 <= position <= last:
+            raise GameError(f"The position must be a whole number from 1 "
+                            f"to {last}.")
+
+    def add_ranking(self, event=None, label=None, position=None,
+                    rumble_id=None):
+        """Add an entry at ``position`` (1 is the best; default: last), the
+        rest move down. With ``rumble_id`` it is that finished Rumble (its
+        event and label are used); without, a typed event and optional
+        label, linked to a finished Rumble of that name if there is one.
+        Returns ``(entry, saved)``."""
+        if rumble_id is not None and not _is_int(rumble_id):
+            raise GameError("rumble_id must be a whole number.")
+        if event is not None:
+            event = clean_event(event)
+        elif rumble_id is None:
+            clean_event(event)  # raises: the event name is required
+        if label is not None:
+            label = clean_text(label, "Label", MAX_LABEL)
+
+        def apply(data):
+            ranking = data.setdefault("ranking", [])
+            if rumble_id is not None:
+                r = self._find(data, rumble_id)
+                if r["status"] != "finished":
+                    raise GameError("Only a finished Rumble can be ranked.")
+                if any(e["rumble_id"] == rumble_id for e in ranking):
+                    raise GameError("This Rumble is already in the ranking.")
+                if (event is not None and name_key(event)
+                        != name_key(r["event"])) or (
+                        label is not None and name_key(label)
+                        != name_key(r["label"])):
+                    raise GameError("The event and label must be the "
+                                    "Rumble's own.")
+                new_event, new_label = r["event"], r["label"]
+            else:
+                new_event, new_label = event, label or ""
+            key = rank_key(new_event, new_label)
+            for i, e in enumerate(ranking):
+                if rank_key(e["event"], e["label"]) == key:
+                    name = f"{e['event']} ({e['label']})" if e["label"] \
+                        else e["event"]
+                    raise GameError(f"{name} is already ranked, at #{i + 1}.")
+            pos = len(ranking) + 1 if position is None else position
+            self._check_position(pos, len(ranking) + 1)
+            next_id = data.get("ranking_next_id",
+                               max((e["id"] for e in ranking), default=0) + 1)
+            entry = {"id": next_id, "event": new_event, "label": new_label,
+                     "rumble_id": rumble_id}
+            ranking.insert(pos - 1, entry)
+            data["ranking_next_id"] = next_id + 1
+            return entry
+        return self._change(apply)
+
+    def move_ranking(self, entry_id, position=None, direction=None):
+        """Move an entry to ``position``, or one place ``up`` (better) or
+        ``down``. Returns ``(entry, saved)``."""
+        if (position is None) == (direction is None):
+            raise GameError("Give either a position or a direction.")
+        if direction is not None and direction not in MOVE_DIRECTIONS:
+            raise GameError('direction must be "up" or "down".')
+
+        def apply(data):
+            i, e = self._ranking_entry(data, entry_id)
+            ranking = data["ranking"]
+            if direction == "up":
+                if i == 0:
+                    raise GameError("That one is already at the top.")
+                pos = i
+            elif direction == "down":
+                if i == len(ranking) - 1:
+                    raise GameError("That one is already at the bottom.")
+                pos = i + 2
+            else:
+                self._check_position(position, len(ranking))
+                pos = position
+            ranking.pop(i)
+            ranking.insert(pos - 1, e)
+            return e
+        return self._change(apply)
+
+    def remove_ranking(self, entry_id):
+        """Take an entry out of the ranking; the ones below move up. Its
+        Rumble (if any) stays in History. Returns ``(entry, saved)``."""
+        def apply(data):
+            i, e = self._ranking_entry(data, entry_id)
+            # The id is never used again, even when it was the highest.
+            data.setdefault("ranking_next_id", max(
+                x["id"] for x in data["ranking"]) + 1)
+            data["ranking"].pop(i)
+            return e
+        return self._change(apply)
+
+    def seed_ranking(self, entries):
+        """Give a data file that never had a ranking (no ``ranking`` key)
+        the bundled one: ``entries`` is a list of ``{"event", "label"}``,
+        best first. A ranking that exists, even an empty one, is never
+        touched. Returns how many entries were added."""
+        if self.blocked() or "ranking" in self.data:
+            return 0
+
+        def apply(data):
+            data["ranking"] = [
+                {"id": i + 1, "event": e["event"], "label": e["label"],
+                 "rumble_id": None} for i, e in enumerate(entries)]
+            data["ranking_next_id"] = len(entries) + 1
+            return len(entries)
+        return self._change(apply)[0]

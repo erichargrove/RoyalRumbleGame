@@ -119,7 +119,7 @@ Recording who eliminated whom, tracking non-player wrestlers or unassigned numbe
 
 ## Ranking (added 2026-12-22, planned for 0.2.0)
 
-Eric and Adam keep one shared, numbered list of the Rumbles they watch, to find the best Rumble of all time. Decisions agreed with Eric on 2026-12-22 (the plan was written by the Planner bot; nothing is built yet).
+Eric and Adam keep one shared, numbered list of the Rumbles they watch, to find the best Rumble of all time. Decisions agreed with Eric on 2026-12-22 (the plan was written by the Planner bot). Built for 0.2.0; see "Decisions made while building" at the end of this section.
 
 ### Decisions
 
@@ -173,3 +173,15 @@ Seeding on a file with no ranking, with an empty ranking, and with a ranking tha
 ### Out of scope
 
 Separate per-player rankings, drag and drop, ranking from History, notes, event dates, ranking in the existing Rumbles CSV, and per-Rumble history of ranking changes.
+
+### Decisions made while building
+
+- **Ids never reused.** Next to `ranking`, the data file keeps `ranking_next_id`, so a removed entry's id is never given out again. Both keys are optional: a file without `ranking` is seeded, and `ranking_next_id` is only valid with a ranking. The data file version stays 1; a file with a ranking can't be opened by 0.1.x (it has keys they don't know).
+- **Linking runs on every change.** After any change the ranking is brought in step: a link to a Rumble that no longer exists is dropped, a linked entry takes its Rumble's event and label, and an unlinked entry is linked to the finished Rumble with the same event and label (highest id if several) that no other entry has. So finishing a Rumble that is already on the list links it, and its result card shows **View ranking** straight away; renaming an unranked Rumble onto an unplayed entry links it too.
+- **Renaming a ranked Rumble onto another entry** (same event and label as another entry) is refused with a message, rather than merging the two entries.
+- **Discard** only applies to Rumbles in setup, which are never ranked, so the "discard unlinks" rule is a safety net; it is tested by linking one by hand.
+- **Adding with `rumble_id`** uses the Rumble's own event and label; an `event` or `label` sent with it must match (case-insensitive). A typed entry that matches a finished Rumble is linked to it.
+- **Move up at the top / down at the bottom** is refused (400); the page disables those buttons.
+- **A reopened (live) linked Rumble** shows "reopened, not finished yet" in its row and has blank results in the ranking CSV.
+- **Ranking CSV columns:** `position, event, label, played_in_app, rumble_winner, rumble_winner_player, <player 1> points, <player 2> points, won_by`.
+- **Placing** defaults to the last position, with Top and Bottom shortcuts; a dashed row shows where the Rumble will go and the rows below show their new numbers.
