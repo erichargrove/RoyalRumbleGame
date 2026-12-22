@@ -335,3 +335,6 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .ranking-table tr.dragging > td { opacity: .45; }
 .ranking-table tr.drop-before > td { box-shadow: inset 0 4px 0 var(--accent); }
 .ranking-table tr.drop-after > td { box-shadow: inset 0 -4px 0 var(--accent); }
+.ranking-table tr.rank-preview[draggable="true"] { cursor: grab; }
+.ranking-table tr.rank-preview > td.drag-handle { color: var(--gold); }
+.ranking-table tr.rank-preview.dragging > td { opacity: .45; }

@@ -117,8 +117,11 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   time, #1 the best. Each row is an event and its optional label; a Rumble
   played in the app also shows its Rumble winner and both players' scores,
   and clicking it opens its final card. Others say "not played in app".
-  When placing a Rumble, type its position (or **Top**/**Bottom**): it goes
-  in there and the rest move down (a dashed row shows where). Drag a row by
+  When placing a Rumble, a dashed "goes here" row shows where it will go:
+  drag that row to its place, or type its position (or **Top**/**Bottom**).
+  The Position box and **Place at #N** follow the drag; nothing is saved
+  until you press **Place at #N** (**Cancel** drops it). It goes in there
+  and the rest move down; the other rows can't be dragged while placing. Drag a row by
   its **⠿** handle (or anywhere on it) and drop it where it belongs: a line
   shows where it will land, and dropping it where it was changes nothing.
   **▲**/**▼** move a row one place, **✕** removes it (after asking). **Add a Rumble** adds one you

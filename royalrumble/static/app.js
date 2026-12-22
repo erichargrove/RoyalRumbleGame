@@ -87,7 +87,7 @@ const ui = {
   placePos: null,               // position typed for it
   rankAdd: { event: "", label: "", position: "" },  // the "add an unplayed Rumble" form
   rankMoved: null,              // id of the entry just added or moved (highlighted)
-  drag: null,                   // {id, from} while a ranking row is being dragged
+  drag: null,                   // {id, from} while a ranking row is dragged; {place: true, from} for the placeholder
   names: {},                    // "player:number" -> wrestler name being typed
   nameTimers: {},
   playerDraft: null,            // [a, b] while the player names form is open
@@ -941,7 +941,7 @@ function renderPlacing(list) {
         onclick: () => { ui.placePos = "1"; render(); } }, "Top") : null,
       list.length ? h("button", { type: "button", class: `chip${pos === String(last) ? " on" : ""}`,
         onclick: () => { ui.placePos = String(last); render(); } }, "Bottom") : null,
-      h("button", { class: "btn primary big", type: "button", onclick: place }, `Place at #${positionProblem(pos, last) ? "?" : Number(pos)}`),
+      h("button", { class: "btn primary big", type: "button", "data-place": "", onclick: place }, `Place at #${positionProblem(pos, last) ? "?" : Number(pos)}`),
       cancel));
 }
 
@@ -954,6 +954,8 @@ function dropTarget(ev, row) {
   const over = Number(row.dataset.position);
   const after = ev.clientY > rect.top + rect.height / 2;
   const gap = after ? over : over - 1;            // entries above the gap
+  // The placeholder of a Rumble being placed is not in the list yet.
+  if (ui.drag.place) return { after, position: gap + 1 };
   const from = ui.drag.from;
   return { after, position: gap >= from ? gap : gap + 1 };
 }
@@ -1002,9 +1004,72 @@ function dragHandlers(e) {
   };
 }
 
+/** The placing screen's placeholder row ("... goes here") can be dragged
+ *  among the ranked rows. While dragging, the Position box and the Place
+ *  button follow along (in the DOM only); the drop sets the position.
+ *  Nothing is saved until Place is pressed. */
+function placeDragHandlers(previewAt) {
+  return {
+    draggable: "true",
+    title: "Drag to pick its place",
+    ondragstart: (ev) => {
+      ui.drag = { place: true, from: previewAt };
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData("text/plain", "placeholder");
+      ev.currentTarget.classList.add("dragging");
+    },
+    // Back over itself: it stays where it was.
+    ondragover: (ev) => {
+      if (!ui.drag || !ui.drag.place) return;
+      ev.preventDefault();
+      clearDropMarks();
+      showPlacePosition(ui.drag.from);
+    },
+    ondrop: (ev) => { ev.preventDefault(); endDrag(); },
+    ondragend: () => endDrag(),
+  };
+}
+
+function showPlacePosition(position) {
+  const input = document.querySelector('[data-key="place-position"]');
+  if (input) input.value = String(position);
+  const button = document.querySelector("[data-place]");
+  if (button) button.textContent = `Place at #${position}`;
+}
+
+/** Drop targets for the placeholder: the ranked rows. */
+function placeDropHandlers() {
+  return {
+    ondragover: (ev) => {
+      if (!ui.drag || !ui.drag.place) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      const row = ev.currentTarget;
+      const { after, position } = dropTarget(ev, row);
+      clearDropMarks();
+      if (position !== ui.drag.from) row.classList.add(after ? "drop-after" : "drop-before");
+      showPlacePosition(position);
+    },
+    ondragleave: (ev) => {
+      if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove("drop-before", "drop-after");
+    },
+    ondrop: (ev) => {
+      if (!ui.drag || !ui.drag.place) return;
+      ev.preventDefault();
+      const { position } = dropTarget(ev, ev.currentTarget);
+      ui.placePos = String(position);           // saved only by "Place at #N"
+      endDrag();
+      render();
+    },
+  };
+}
+
 function endDrag() {
   if (!ui.drag) return;
+  const place = ui.drag.place;
   ui.drag = null;
+  // A placeholder drag dropped outside the rows: put the box and button back.
+  if (place) { renderDeferred = false; setTimeout(render, 0); }
   clearDropMarks();
   for (const el of document.querySelectorAll(".rank-row.dragging")) el.classList.remove("dragging");
   if (renderDeferred) { renderDeferred = false; setTimeout(render, 0); }
@@ -1021,8 +1086,8 @@ function renderRanking() {
     && ui.placeRumble.status === "finished" && !list.some((e) => e.rumble_id === ui.placing);
   const previewAt = placingOk && !positionProblem(ui.placePos ?? String(list.length + 1), list.length + 1)
     ? Number(ui.placePos ?? list.length + 1) : null;
-  const previewRow = () => h("tr", { class: "rank-preview", "aria-hidden": "true" },
-    h("td", {}),
+  const previewRow = () => h("tr", { class: "rank-preview", "aria-hidden": "true", ...placeDragHandlers(previewAt) },
+    h("td", { class: "drag-handle" }, "⠿"),
     h("td", { class: "rank-pos" }, `#${previewAt}`),
     h("td", { colspan: 6 }, `${entryName(ui.placeRumble)} goes here`));
 
@@ -1046,7 +1111,7 @@ function renderRanking() {
       class: `rank-row${open ? " row-link" : ""}${ui.rankMoved === e.id ? " just-moved" : ""}${e.position <= 3 ? ` podium podium-${e.position}` : ""}`,
       "data-entry": e.id, "data-position": e.position, tabindex: open ? 0 : null, title: open ? "Open its final card" : null,
       onclick: open, onkeydown: open ? (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) open(); } : null,
-      ...(canDrag ? dragHandlers(e) : {}) },
+      ...(canDrag ? dragHandlers(e) : previewAt != null ? placeDropHandlers() : {}) },
       h("td", { class: "drag-handle", title: canDrag ? "Drag to move" : null, "aria-hidden": "true" }, canDrag ? "⠿" : ""),
       // While placing, the rows below the new one show where they will be.
       h("td", { class: "rank-pos" }, `#${previewAt != null && e.position >= previewAt ? e.position + 1 : e.position}`),
