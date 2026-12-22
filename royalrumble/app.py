@@ -526,8 +526,8 @@ def create_app(session: Session | None = None, data_file=None,
     def ranking_reply(call):
         with session.lock:
             g = session.require_game()
-            _entry, saved = call(g)
-            return {**reply(saved), "ranking": g.ranking()}
+            entry, saved = call(g)
+            return {**reply(saved), "ranking": g.ranking(), "entry": entry}
 
     @app.get("/api/ranking")
     def ranking():

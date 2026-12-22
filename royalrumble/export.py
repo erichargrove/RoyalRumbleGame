@@ -68,7 +68,18 @@ def to_json(data):
             "players": list(players), "rumbles": rumbles,
             "events": scoring.event_totals(data["rumbles"]),
             "totals": scoring.all_time_totals(data["rumbles"]),
-            "ranking": ranking_rows(data)}
+            "ranking": ranking_json(data)}
+
+
+def ranking_json(data):
+    """The ranking for the JSON export. Like the rest of the export, only
+    finished Rumbles count: a reopened (live) one has no result yet, so its
+    entry keeps the link but ``rumble`` is null."""
+    rows = ranking_rows(data)
+    for row in rows:
+        if row["rumble"] is not None and row["rumble"]["status"] != "finished":
+            row["rumble"] = None
+    return rows
 
 
 def to_csv(data, tz=None):

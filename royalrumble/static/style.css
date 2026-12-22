@@ -328,3 +328,10 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .rank-add .event-input { flex: 1; min-width: 240px; width: auto; }
 .rank-add .label-input { width: 180px; }
 .rank-add input.entrants { font-size: 15px; font-weight: 600; width: 90px; }
+.ranking-table .drag-handle { width: 28px; padding-left: 4px; padding-right: 0; color: var(--muted); font-size: 18px;
+  cursor: grab; user-select: none; text-align: center; }
+.ranking-table tr[draggable="true"]:hover .drag-handle { color: var(--text); }
+.ranking-table tr[draggable="true"]:active { cursor: grabbing; }
+.ranking-table tr.dragging > td { opacity: .45; }
+.ranking-table tr.drop-before > td { box-shadow: inset 0 4px 0 var(--accent); }
+.ranking-table tr.drop-after > td { box-shadow: inset 0 -4px 0 var(--accent); }

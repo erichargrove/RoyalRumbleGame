@@ -340,6 +340,9 @@ def relink_ranking(data):
         if e["rumble_id"] is not None:
             continue
         key = rank_key(e["event"], e["label"])
+        # "not in linked" can't exclude anything today: a linked entry has
+        # its Rumble's name, and names are unique in the ranking. It keeps
+        # one Rumble from ever getting two entries if that changes.
         match = max((r for r in data["rumbles"]
                      if r["status"] == "finished" and r["id"] not in linked
                      and rank_key(r["event"], r["label"]) == key),
@@ -773,6 +776,8 @@ class Game:
                 r = self._find(data, rumble_id)
                 if r["status"] != "finished":
                     raise GameError("Only a finished Rumble can be ranked.")
+                # The duplicate-name check below would refuse it too; this
+                # comes first for the clearer message.
                 if any(e["rumble_id"] == rumble_id for e in ranking):
                     raise GameError("This Rumble is already in the ranking.")
                 if (event is not None and name_key(event)

@@ -306,6 +306,38 @@ class RankingTest(TempDir):
         self.assertEqual(export.to_csv(self.g.data).splitlines()[0],
                          ",".join(export.CSV_COLUMNS))
 
+    def test_case_only_label_rename_onto_another_entry_is_refused(self):
+        rid, _ = self.play("Royal Rumble 2026", "Men's")
+        self.g.add_ranking(rumble_id=rid)
+        self.add("Royal Rumble 2026", "women's")
+        with self.assertRaises(GameError):
+            self.g.update_rumble(rid, label="Women's")
+        self.assertEqual(self.g.rumble(rid)["label"], "Men's")
+        self.assertEqual(names(self.g), [("Royal Rumble 2026", "Men's"),
+                                         ("Royal Rumble 2026", "women's")])
+
+    def test_remove_without_next_id_never_reuses_the_highest(self):
+        a = self.add("Royal Rumble 1990")
+        b = self.add("Royal Rumble 1991")
+        # A file with a ranking but no ranking_next_id (e.g. hand-edited).
+        self.g.store.data.pop("ranking_next_id")
+        validate_data(self.g.data)
+        self.g.remove_ranking(b["id"])
+        c = self.add("Royal Rumble 1992")
+        self.assertGreater(c["id"], b["id"])
+        self.assertEqual([e["id"] for e in self.g.ranking()], [a["id"], c["id"]])
+
+    def test_json_export_leaves_out_a_reopened_rumbles_result(self):
+        rid, _ = self.play("Royal Rumble 2026")
+        self.g.add_ranking(rumble_id=rid)
+        self.g.reopen(rid)
+        row = export.to_json(self.g.data)["ranking"][0]
+        self.assertEqual(row["rumble_id"], rid)  # still linked
+        self.assertIsNone(row["rumble"])         # but no result yet
+        self.g.finish(rid)
+        row = export.to_json(self.g.data)["ranking"][0]
+        self.assertEqual(row["rumble"]["status"], "finished")
+
 
 class RankingFileTest(TempDir):
     """An invalid ranking section is invalid data like any other."""
@@ -354,6 +386,53 @@ class RankingFileTest(TempDir):
         del data["ranking"]
         with self.assertRaises(DataFileError):
             validate_data(data)  # ranking_next_id without a ranking
+
+    def linked_base(self):
+        """A valid file with a finished Rumble and an entry linked to it."""
+        with Game(self.path, rng=random.Random(2)) as g:
+            g.set_players(["Eric", "Adam"])
+            r, _ = g.create_rumble("Royal Rumble 2026", 30, "Men's")
+            g.start(r["id"])
+            g.finish(r["id"])
+            g.add_ranking(rumble_id=r["id"])
+            g.add_ranking(event="Royal Rumble 1992")
+            return copy.deepcopy(g.data), r["id"]
+
+    def test_linked_entry_must_match_its_rumble(self):
+        data, rid = self.linked_base()
+        validate_data(copy.deepcopy(data))
+        for key, value in (("event", "Royal Rumble 2027"),
+                           ("event", "royal rumble 2026"),
+                           ("label", "Women's"), ("label", "")):
+            with self.subTest(key=key, value=value):
+                bad = copy.deepcopy(data)
+                bad["ranking"][0][key] = value
+                with self.assertRaises(DataFileError):
+                    validate_data(bad)
+                g = self.load(bad)
+                self.assertTrue(g.store.load_failed)
+                self.assertIsNotNone(g.store.corrupt_backup)
+                g.close()
+
+    def test_two_entries_with_the_same_rumble_are_refused(self):
+        data, rid = self.linked_base()
+        # Different names, same Rumble: the link check refuses it.
+        data["ranking"][1]["rumble_id"] = rid
+        with self.assertRaises(DataFileError) as cm:
+            validate_data(copy.deepcopy(data))
+        self.assertIn(f"Rumble {rid} is ranked twice", str(cm.exception))
+        self.assertTrue(self.load(data).store.load_failed)
+
+    def test_top_level_must_be_an_object(self):
+        for text in ("[]", '"ranking"', "1", "null"):
+            with self.subTest(text=text):
+                with self.assertRaises(DataFileError):
+                    validate_data(json.loads(text))
+                with open(self.path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                g = Game(self.path)
+                self.assertTrue(g.store.load_failed)
+                g.close()
 
     def test_invalid_ranking_keeps_a_copy_and_saves_nothing(self):
         data = self.base()
@@ -431,6 +510,17 @@ class BundledRankingTest(TempDir):
         with open(self.path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{broken")
 
+    def test_blocked_game_is_not_seeded(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        g = Game(self.path)
+        self.addCleanup(g.close)
+        self.assertTrue(g.blocked())
+        self.assertEqual(g.seed_ranking(history.load_bundled_ranking()), 0)
+        self.assertNotIn("ranking", g.data)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{broken")
+
     def test_bad_bundled_ranking_is_refused(self):
         path = os.path.join(self.dir, "ranking.json")
         for text in ('{"ranking": [{"event": "", "label": ""}]}',
@@ -493,7 +583,9 @@ class RankingApiTest(TempDir):
 
     def test_add_move_remove(self):
         add = lambda **b: self.c.post("/api/ranking", json=b)  # noqa: E731
-        a = self.ok(add(event="Royal Rumble 1992"))["ranking"][0]
+        out = self.ok(add(event="Royal Rumble 1992"))
+        a = out["ranking"][0]
+        self.assertEqual(out["entry"]["id"], a["id"])  # the page highlights it
         out = self.ok(add(event="Royal Rumble 2025", label="Men's",
                           position=1))
         self.assertEqual([e["event"] for e in out["ranking"]],
@@ -518,7 +610,11 @@ class RankingApiTest(TempDir):
         self.assertIn("bottom", self.error(move(a["id"], direction="down")))
         self.error(move(a["id"], direction="sideways"))
         self.error(move(a["id"]))
+        self.assertIn("either", self.error(
+            move(a["id"], position=1, direction="up")))
         self.error(move(99, direction="up"), 404)
+        self.error(move(99, position=1), 404)
+        self.error(self.c.delete("/api/ranking/99"), 404)
 
         out = self.ok(self.c.delete(f"/api/ranking/{a['id']}"))
         self.assertEqual([e["event"] for e in out["ranking"]],

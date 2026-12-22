@@ -128,7 +128,7 @@ Eric and Adam keep one shared, numbered list of the Rumbles they watch, to find 
 | One list | A single shared ranking for both players, position 1 is the best. |
 | What an entry is | An event name plus an optional Men's/Women's label (the same event/label rules as Rumbles: trimmed, NFC, case-insensitive match). Each event+label pair can appear only once. An entry is linked to a saved Rumble when one exists. Entries for Rumbles never played in the app are allowed and added by typing the event and label on the ranking page. |
 | Linking | An entry stores the id of its linked Rumble. A finished Rumble with the same event and label (case-insensitive) is linked automatically when the entry has no link; if several match, the most recent finished one is used. |
-| Placing | Pick a position number; the Rumble is inserted there and the rest move down. Every row has up/down buttons to reorder later and a remove button. No drag and drop. |
+| Placing | Pick a position number; the Rumble is inserted there and the rest move down. Every row has up/down buttons to reorder later and a remove button. No drag and drop at first; added later at Eric's request (see "Decisions made while building"). |
 | Getting there | A **Rank this Rumble** button on the finished result card opens the ranking page with that Rumble waiting to be placed (it shows **View ranking** instead when it is already ranked). A **Ranking** tab in the main navigation is always available to browse, reorder, remove, or add an unplayed Rumble. Ranking later from History is not included. |
 | Row contents | Position, event, label. Linked finished Rumbles also show the winner and both players' scores and open the result card when clicked; unlinked entries show "not played in app". No notes and no dates. |
 | Edits | Renaming the event or label of a linked Rumble updates its ranking entry (the link is by id). Reopening a Rumble changes nothing. Discarding a Rumble keeps the entry as a plain event+label with no link; Eric can remove it by hand. |
@@ -172,7 +172,7 @@ Seeding on a file with no ranking, with an empty ranking, and with a ranking tha
 
 ### Out of scope
 
-Separate per-player rankings, drag and drop, ranking from History, notes, event dates, ranking in the existing Rumbles CSV, and per-Rumble history of ranking changes.
+Separate per-player rankings, ranking from History, notes, event dates, ranking in the existing Rumbles CSV, and per-Rumble history of ranking changes.
 
 ### Decisions made while building
 
@@ -184,4 +184,6 @@ Separate per-player rankings, drag and drop, ranking from History, notes, event 
 - **Move up at the top / down at the bottom** is refused (400); the page disables those buttons.
 - **A reopened (live) linked Rumble** shows "reopened, not finished yet" in its row and has blank results in the ranking CSV.
 - **Ranking CSV columns:** `position, event, label, played_in_app, rumble_winner, rumble_winner_player, <player 1> points, <player 2> points, won_by`.
+- **Drag and drop** (added at Eric's request after he tried 0.2.0, so it is no longer out of scope): drag a row on the Ranking tab and drop it in the gap where it belongs. A line shows the gap; the drop sends one move with the new `position`, and a drop that changes nothing sends nothing. The arrows stay. Mouse only (desktop app); not offered while a Rumble is being placed or a removal is being confirmed.
+- **The JSON export** leaves out a reopened (live) Rumble's result (`rumble` is null; the link stays), like the rest of the export, which only has finished Rumbles.
 - **Placing** defaults to the last position, with Top and Bottom shortcuts; a dashed row shows where the Rumble will go and the rows below show their new numbers.

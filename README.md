@@ -118,8 +118,10 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   played in the app also shows its Rumble winner and both players' scores,
   and clicking it opens its final card. Others say "not played in app".
   When placing a Rumble, type its position (or **Top**/**Bottom**): it goes
-  in there and the rest move down (a dashed row shows where). **▲**/**▼**
-  move a row, **✕** removes it (after asking). **Add a Rumble** adds one you
+  in there and the rest move down (a dashed row shows where). Drag a row by
+  its **⠿** handle (or anywhere on it) and drop it where it belongs: a line
+  shows where it will land, and dropping it where it was changes nothing.
+  **▲**/**▼** move a row one place, **✕** removes it (after asking). **Add a Rumble** adds one you
   watched outside the app, at a position or last. **⬇ Ranking CSV**
   downloads the list.
 
@@ -206,8 +208,8 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
 | `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals and the ranking) |
 | `GET /api/ranking` | The ranking, best first: `position`, `id`, `event`, `label`, `rumble_id` and, for a linked Rumble, `rumble` (status, scores, leader, winner) |
-| `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking` too |
-| `POST /api/ranking/{id}/move` | `{"position": n}` or `{"direction": "up" \| "down"}` |
+| `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking` and the new `entry` too |
+| `POST /api/ranking/{id}/move` | `{"position": n}` (drag and drop) or `{"direction": "up" \| "down"}` (the arrows) |
 | `DELETE /api/ranking/{id}` | Remove an entry (its Rumble stays in History) |
 | `GET /api/ranking.csv` | Download the ranking: position, event, label, played in app, Rumble winner, both players' points, who won |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |

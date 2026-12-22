@@ -87,6 +87,7 @@ const ui = {
   placePos: null,               // position typed for it
   rankAdd: { event: "", label: "", position: "" },  // the "add an unplayed Rumble" form
   rankMoved: null,              // id of the entry just added or moved (highlighted)
+  drag: null,                   // {id, from} while a ranking row is being dragged
   names: {},                    // "player:number" -> wrestler name being typed
   nameTimers: {},
   playerDraft: null,            // [a, b] while the player names form is open
@@ -246,7 +247,8 @@ function holdRendering() {
 
 function render() {
   if (ui.stopped || !S) return;
-  if (pointerHeld) { renderDeferred = true; return; }
+  // A drag (ranking rows) needs its nodes to stay put until the drop too.
+  if (pointerHeld || ui.drag) { renderDeferred = true; return; }
   const st = S.status;
   document.getElementById("data-file").textContent = st.data_file;
   document.getElementById("quit").hidden = !st.can_quit;
@@ -943,6 +945,71 @@ function renderPlacing(list) {
       cancel));
 }
 
+// ------------------------------------------------------- ranking drag and drop
+
+/** Where a drop lands: the gap before (or after) the row under the mouse,
+ *  as the position the dragged entry gets (1 is the top). */
+function dropTarget(ev, row) {
+  const rect = row.getBoundingClientRect();
+  const over = Number(row.dataset.position);
+  const after = ev.clientY > rect.top + rect.height / 2;
+  const gap = after ? over : over - 1;            // entries above the gap
+  const from = ui.drag.from;
+  return { after, position: gap >= from ? gap : gap + 1 };
+}
+
+function clearDropMarks() {
+  for (const el of document.querySelectorAll(".rank-row.drop-before, .rank-row.drop-after")) {
+    el.classList.remove("drop-before", "drop-after");
+  }
+}
+
+/** Native drag and drop for one ranking row. The DOM is only marked while
+ *  dragging (rendering waits, see render()); the drop sends one move. */
+function dragHandlers(e) {
+  return {
+    draggable: "true",
+    ondragstart: (ev) => {
+      if (ev.target.closest && ev.target.closest("button, a, input")) { ev.preventDefault(); return; }
+      ui.drag = { id: e.id, from: e.position };
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData("text/plain", String(e.id));
+      ev.currentTarget.classList.add("dragging");
+    },
+    ondragover: (ev) => {
+      if (!ui.drag) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      const row = ev.currentTarget;
+      const { after, position } = dropTarget(ev, row);
+      clearDropMarks();
+      if (position !== ui.drag.from) row.classList.add(after ? "drop-after" : "drop-before");
+    },
+    ondragleave: (ev) => {
+      if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove("drop-before", "drop-after");
+    },
+    ondrop: (ev) => {
+      if (!ui.drag) return;
+      ev.preventDefault();
+      const { position } = dropTarget(ev, ev.currentTarget);
+      const { id, from } = ui.drag;
+      endDrag();
+      if (position === from) return;              // dropped where it was: nothing to do
+      ui.rankMoved = id;
+      rankingAct("POST", `/api/ranking/${id}/move`, { position }, `Moved to #${position}.`);
+    },
+    ondragend: () => endDrag(),
+  };
+}
+
+function endDrag() {
+  if (!ui.drag) return;
+  ui.drag = null;
+  clearDropMarks();
+  for (const el of document.querySelectorAll(".rank-row.dragging")) el.classList.remove("dragging");
+  if (renderDeferred) { renderDeferred = false; setTimeout(render, 0); }
+}
+
 function renderRanking() {
   if (ui.rankingStale || !ui.ranking) {
     if (ui.rankingStale) loadRanking();
@@ -955,6 +1022,7 @@ function renderRanking() {
   const previewAt = placingOk && !positionProblem(ui.placePos ?? String(list.length + 1), list.length + 1)
     ? Number(ui.placePos ?? list.length + 1) : null;
   const previewRow = () => h("tr", { class: "rank-preview", "aria-hidden": "true" },
+    h("td", {}),
     h("td", { class: "rank-pos" }, `#${previewAt}`),
     h("td", { colspan: 6 }, `${entryName(ui.placeRumble)} goes here`));
 
@@ -976,8 +1044,10 @@ function renderRanking() {
     }
     return h("tr", {
       class: `rank-row${open ? " row-link" : ""}${ui.rankMoved === e.id ? " just-moved" : ""}${e.position <= 3 ? ` podium podium-${e.position}` : ""}`,
-      "data-entry": e.id, tabindex: open ? 0 : null, title: open ? "Open its final card" : null,
-      onclick: open, onkeydown: open ? (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) open(); } : null },
+      "data-entry": e.id, "data-position": e.position, tabindex: open ? 0 : null, title: open ? "Open its final card" : null,
+      onclick: open, onkeydown: open ? (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) open(); } : null,
+      ...(canDrag ? dragHandlers(e) : {}) },
+      h("td", { class: "drag-handle", title: canDrag ? "Drag to move" : null, "aria-hidden": "true" }, canDrag ? "⠿" : ""),
       // While placing, the rows below the new one show where they will be.
       h("td", { class: "rank-pos" }, `#${previewAt != null && e.position >= previewAt ? e.position + 1 : e.position}`),
       h("td", { class: "rank-event" }, h("span", { class: "event-name" }, e.event)),
@@ -1003,6 +1073,9 @@ function renderRanking() {
         ]));
   };
   const rows = [];
+  // Rows can be dragged to a new place, except while a Rumble is being
+  // placed (the preview row shifts the numbers) or a removal is asked.
+  const canDrag = list.length > 1 && previewAt == null && !(ui.confirm || "").startsWith("remove:");
   for (const e of list) {
     if (previewAt === e.position) rows.push(previewRow());
     rows.push(row(e));
@@ -1016,7 +1089,7 @@ function renderRanking() {
         title: "The ranking, best first, for spreadsheets" }, "⬇ Ranking CSV") : null),
     rows.length ? h("table", { class: "history-table ranking-table" },
       h("thead", {}, h("tr", {},
-        h("th", { class: "rank-pos" }, "#"), h("th", {}, "Event"), h("th", {}, "Label"),
+        h("th", { class: "drag-handle" }), h("th", { class: "rank-pos" }, "#"), h("th", {}, "Event"), h("th", {}, "Label"),
         h("th", {}, "Rumble winner"), h("th", { class: "num" }, players[0]), h("th", { class: "num" }, players[1]),
         h("th", { class: "rank-actions" }, h("span", { class: "sr-only" }, "Actions")))),
       h("tbody", {}, rows))
@@ -1032,12 +1105,14 @@ function renderRanking() {
       if (problem) { flash(problem, "error"); return; }
       body.position = Number(a.position);
     }
+    // The reply names the new entry, so no name matching (case rules) here.
+    const added = (o) => o.entry && o.ranking.find((x) => x.id === o.entry.id);
     const out = await rankingAct("POST", "/api/ranking", body, (o) => {
-      const e = o.ranking.find((x) => x.event.toLowerCase() === body.event.toLowerCase() && x.label.toLowerCase() === body.label.toLowerCase());
+      const e = added(o);
       return e ? `Added at #${e.position}.` : "Added.";
     });
     if (out) {
-      const e = out.ranking.find((x) => x.event.toLowerCase() === body.event.toLowerCase() && x.label.toLowerCase() === body.label.toLowerCase());
+      const e = added(out);
       ui.rankMoved = e ? e.id : null;
       ui.rankAdd = { event: "", label: "", position: "" };
       render();
