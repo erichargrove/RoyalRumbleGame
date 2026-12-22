@@ -358,6 +358,20 @@ class RumbleApiTest(GameApiTest):
         self.error(self.c.get("/api/rumbles/99"), 404)
         self.error(self.c.get("/api/rumbles/abc"), 400)
 
+    def test_mark_eliminated(self):
+        r = self.live()
+        n = self.numbers(r, 0)[0]
+        self.ok(self.elim(r, 0, n))
+        before = self.ok(self.c.get(f"/api/rumbles/{r['id']}"))
+        out = self.ok(self.patch(r, 0, n, out=True))
+        after = self.ok(self.c.get(f"/api/rumbles/{r['id']}"))
+        w = next(x for x in after["wrestlers"]
+                 if x["player"] == 0 and x["number"] == n)
+        self.assertTrue(w["out"])
+        self.assertEqual(after["scores"], before["scores"])
+        self.assertTrue(out["saved"])
+        self.error(self.patch(r, 0, n, out="yes"))
+
     def test_finish_and_reopen(self):
         r = self.live()
         n = self.numbers(r, 1)[0]

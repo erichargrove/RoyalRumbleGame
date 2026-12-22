@@ -32,7 +32,7 @@ STATUSES = ("setup", "live", "finished")
 ELIMINATION_KINDS = ("plain", "opponent")
 
 WRESTLER_KEYS = {"player", "number", "name", "non_roster", "eliminations",
-                 "opponent_eliminations", "final_four", "winner"}
+                 "opponent_eliminations", "final_four", "winner", "out"}
 RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner",
                "wrestlers"}
 TOP_KEYS = {"version", "players", "rumbles"}
@@ -132,7 +132,8 @@ def deal(entrants, rng):
 def new_wrestler(player, number):
     return {"player": player, "number": number, "name": "",
             "non_roster": False, "eliminations": 0,
-            "opponent_eliminations": 0, "final_four": False, "winner": False}
+            "opponent_eliminations": 0, "final_four": False, "winner": False,
+            "out": False}
 
 
 def dealt_wrestlers(entrants, rng):
@@ -177,7 +178,7 @@ def _check_wrestler(w, entrants, what):
     _require(_is_int(w["number"]) and 1 <= w["number"] <= entrants,
              f"{what}: number must be from 1 to {entrants}")
     _check_text(w["name"], MAX_WRESTLER_NAME, f"{what}: name")
-    for key in ("non_roster", "final_four", "winner"):
+    for key in ("non_roster", "final_four", "winner", "out"):
         _require(isinstance(w[key], bool), f"{what}: {key} must be true/false")
     for key in ("eliminations", "opponent_eliminations"):
         _require(_is_int(w[key]) and 0 <= w[key] <= entrants - 1,
@@ -233,8 +234,27 @@ def check_rumble(r, what="rumble"):
                  f"{what}: still in setup but already has results")
 
 
+def upgrade_data(data):
+    """Bring data from an older version of the app up to date, in place.
+
+    0.2.0 added each wrestler's ``out`` mark (eliminated from the match; a
+    reminder on the page only, never scored): older files don't have it.
+    Anything that isn't shaped as expected is left for validation to
+    reject.
+    """
+    rumbles = data.get("rumbles") if isinstance(data, dict) else None
+    for r in rumbles if isinstance(rumbles, list) else ():
+        wrestlers = r.get("wrestlers") if isinstance(r, dict) else None
+        for w in wrestlers if isinstance(wrestlers, list) else ():
+            if isinstance(w, dict):
+                w.setdefault("out", False)
+    return data
+
+
 def validate_data(data):
-    """The loaded JSON if it is a valid data file, else DataFileError."""
+    """The loaded JSON if it is a valid data file, else DataFileError.
+    Data from an older version is upgraded first (``upgrade_data``)."""
+    upgrade_data(data)
     _check_keys(data, TOP_KEYS, "The data file")
     _require(data["version"] == DATA_VERSION and _is_int(data["version"]),
              f"Unknown data file version {data['version']!r}")
@@ -498,17 +518,21 @@ class Game:
     # -------------------------------------------------------- wrestlers
 
     def update_wrestler(self, rumble_id, player, number, name=None,
-                        non_roster=None, final_four=None, winner=None):
+                        non_roster=None, final_four=None, winner=None,
+                        out=None):
         """Change a wrestler's name and checkboxes (live Rumbles only).
 
         Ticking winner also ticks final four, and final four can't be
         cleared while winner is ticked. Only one winner per Rumble, and at
-        most four wrestlers in the final four.
+        most four wrestlers in the final four. ``out`` (eliminated from the
+        match) only greys the wrestler out on the page: it never changes
+        any points.
         """
         if name is not None:
             name = clean_text(name, "Wrestler name", MAX_WRESTLER_NAME)
         for key, value in (("non_roster", non_roster),
-                           ("final_four", final_four), ("winner", winner)):
+                           ("final_four", final_four), ("winner", winner),
+                           ("out", out)):
             if value is not None and not isinstance(value, bool):
                 raise GameError(f"{key} must be true or false.")
         if winner is True and final_four is False:
@@ -522,6 +546,8 @@ class Game:
                 w["name"] = name
             if non_roster is not None:
                 w["non_roster"] = non_roster
+            if out is not None:
+                w["out"] = out
             if winner is not None and winner != w["winner"]:
                 if winner:
                     current = r["winner"]
