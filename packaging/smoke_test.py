@@ -130,6 +130,12 @@ def main(argv):
         assert "Royal Rumble 1990" in events, f"bundled Rumbles: {events}"
         print("ok: a new install has the bundled Rumbles")
 
+        ranking = api(base + "api/ranking")["ranking"]
+        assert len(ranking) == 6, f"bundled ranking: {ranking}"
+        linked = [e["event"] for e in ranking if e["rumble_id"] is not None]
+        assert linked == ["Royal Rumble 1990"], f"linked: {linked}"
+        print("ok: a new install has the bundled ranking, 1990 linked")
+
         state = api(base + "api/state")
         assert state["status"]["can_quit"], "Quit button not offered"
         api(base + "api/players", "POST", {"names": ["Smoke", "Test"]})

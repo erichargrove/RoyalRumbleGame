@@ -177,8 +177,11 @@ class Session:
     def snapshot(self):
         g = self.game
         players, current, totals, last_event = [], None, None, ""
+        ranked = []
         if g is not None:
             players = g.players
+            # So the result card shows "Rank this Rumble" or "View ranking".
+            ranked = g.ranked_rumbles()
             if g.rumbles():
                 # Offered on Home, e.g. for the other Rumble of that event.
                 last_event = max(g.rumbles(), key=lambda r: r["id"])["event"]
@@ -193,6 +196,7 @@ class Session:
             "current": current,
             "totals": totals,
             "last_event": last_event,
+            "ranked_rumbles": ranked,
             "limits": {
                 "min_entrants": rules.MIN_ENTRANTS,
                 "max_entrants": rules.MAX_ENTRANTS,
@@ -245,6 +249,18 @@ class WrestlerChange(Body):
 class Elimination(Body):
     kind: Literal["plain", "opponent"]
     delta: StrictInt  # +1 or -1; checked by the game
+
+
+class NewRankingEntry(Body):
+    event: StrictStr | None = None  # required unless rumble_id is given
+    label: StrictStr | None = None
+    position: StrictInt | None = None  # 1 is the best; default: last
+    rumble_id: StrictInt | None = None
+
+
+class RankingMove(Body):
+    position: StrictInt | None = None
+    direction: Literal["up", "down"] | None = None
 
 
 class Confirm(Body):
@@ -504,6 +520,43 @@ def create_app(session: Session | None = None, data_file=None,
         return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition":
                                  'attachment; filename="royal-rumble-history.csv"'})
+
+    # --------------------------------------------------------- ranking
+
+    def ranking_reply(call):
+        with session.lock:
+            g = session.require_game()
+            entry, saved = call(g)
+            return {**reply(saved), "ranking": g.ranking(), "entry": entry}
+
+    @app.get("/api/ranking")
+    def ranking():
+        with session.lock:
+            g = session.require_game()
+            return {"ranking": g.ranking(), "players": g.players}
+
+    @app.post("/api/ranking")
+    def add_ranking(body: NewRankingEntry):
+        return ranking_reply(lambda g: g.add_ranking(
+            event=body.event, label=body.label, position=body.position,
+            rumble_id=body.rumble_id))
+
+    @app.post("/api/ranking/{entry_id}/move")
+    def move_ranking(entry_id: int, body: RankingMove):
+        return ranking_reply(lambda g: g.move_ranking(
+            entry_id, position=body.position, direction=body.direction))
+
+    @app.delete("/api/ranking/{entry_id}")
+    def remove_ranking(entry_id: int):
+        return ranking_reply(lambda g: g.remove_ranking(entry_id))
+
+    @app.get("/api/ranking.csv")
+    def ranking_csv():
+        with session.lock:
+            text = export.ranking_csv(session.require_game().data)
+        return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition":
+                                 'attachment; filename="royal-rumble-ranking.csv"'})
 
     # -------------------------------------------------------- frontend
 
