@@ -308,6 +308,39 @@ class WrestlerTest(GameTest):
     def w(self, player, number):
         return self.g._wrestler(self.g.rumble(self.id), player, number)
 
+    def test_eliminated_mark_never_changes_points(self):
+        from royalrumble import scoring
+        self.g.eliminate(self.id, 0, self.a, "plain", 1)
+        self.g.update_wrestler(self.id, 0, self.a, final_four=True)
+        before = scoring.rumble_scores(self.g.rumble(self.id))
+        w, saved = self.g.update_wrestler(self.id, 0, self.a, out=True)
+        self.assertTrue(w["out"])
+        self.assertTrue(saved)
+        self.assertEqual(scoring.rumble_scores(self.g.rumble(self.id)), before)
+        self.assertFalse(self.w(0, self.b)["out"])  # only that wrestler
+        # Kept on disk, and it can be undone.
+        self.assertTrue(self.reload()._wrestler(self.g.rumble(self.id), 0, self.a)["out"])
+        self.g.update_wrestler(self.id, 0, self.a, out=False)
+        self.assertFalse(self.w(0, self.a)["out"])
+        self.assertEqual(scoring.rumble_scores(self.g.rumble(self.id)), before)
+
+    def test_eliminated_wrestler_can_still_be_corrected(self):
+        self.g.update_wrestler(self.id, 1, self.c, out=True)
+        self.g.eliminate(self.id, 1, self.c, "plain", 1)
+        self.g.update_wrestler(self.id, 1, self.c, name="Fixed")
+        self.assertEqual(self.w(1, self.c)["eliminations"], 1)
+
+    def test_eliminated_mark_must_be_true_or_false(self):
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, self.a, out=1)
+
+    def test_eliminated_mark_only_while_live(self):
+        n = self.a
+        self.g.update_wrestler(self.id, 0, n, winner=True)
+        self.g.finish(self.id)
+        with self.assertRaises(GameError):
+            self.g.update_wrestler(self.id, 0, n, out=True)
+
     def test_edits_refused_in_setup(self):
         self.g.update_wrestler(self.id, 0, self.a, winner=True)
         self.g.finish(self.id)
@@ -490,6 +523,33 @@ class ValidationTest(unittest.TestCase):
         G.validate_data(self.good())
         G.validate_data(G.empty_data())
 
+    def test_files_from_before_the_eliminated_mark_load(self):
+        # Data saved by 0.1.x has no "out" on its wrestlers.
+        data = self.good()
+        for w in data["rumbles"][0]["wrestlers"]:
+            del w["out"]
+        G.validate_data(data)
+        self.assertTrue(all(w["out"] is False
+                            for w in data["rumbles"][0]["wrestlers"]))
+
+    def test_old_data_file_is_upgraded_on_disk(self):
+        d = tempfile.mkdtemp(prefix="royalrumble_upgrade_test_")
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "data.json")
+        data = self.good()
+        for w in data["rumbles"][0]["wrestlers"]:
+            del w["out"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        with Game(path) as g:
+            self.assertFalse(g.store.load_failed, g.store.load_error)
+            n = g.rumbles()[0]["wrestlers"][0]["number"]
+            g.update_wrestler(1, 0, n, out=True)
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)["rumbles"][0]["wrestlers"]
+        self.assertTrue(saved[0]["out"])
+        self.assertTrue(all(w["out"] is False for w in saved[1:]))
+
     def test_bad_files(self):
         def w0(d):
             return d["rumbles"][0]["wrestlers"][0]
@@ -522,6 +582,8 @@ class ValidationTest(unittest.TestCase):
             lambda d: w0(d).update(winner=True, final_four=True),  # no r.winner
             lambda d: w0(d).update(winner=True),
             lambda d: w0(d).update(final_four=1),
+            lambda d: w0(d).update(out=1),
+            lambda d: w0(d).update(out=None),
             lambda d: w0(d).update(name="x\x00"),
             lambda d: w0(d).pop("name"),
             lambda d: r0(d).update(winner={"player": 0, "number": 1}),

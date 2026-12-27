@@ -1,8 +1,9 @@
 # Data files the app writes (and their sidecars). Tests use temp folders only.
 *.json
 *.json.*
-# The Rumbles that ship with the app.
+# The Rumbles and the ranking that ship with the app.
 !/royalrumble/data/history.json
+!/royalrumble/data/ranking.json
 
 __pycache__/
 *.pyc
