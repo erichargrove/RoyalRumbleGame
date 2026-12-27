@@ -227,7 +227,13 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .wrestler { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
 .wrestler.is-ff { border-color: color-mix(in srgb, var(--good) 60%, var(--border)); }
 .wrestler.is-winner { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 24px -12px var(--gold); }
-.w-top { display: flex; align-items: center; gap: 12px; }
+/* Eliminated from the match: greyed out, but every control still works
+   (counts can still be fixed), and the Eliminated toggle stays bright. */
+.wrestler.is-out { background: var(--surface); border-style: dashed; }
+.wrestler.is-out .w-number, .wrestler.is-out .w-name, .wrestler.is-out .counter,
+.wrestler.is-out .w-points, .wrestler.is-out .toggle:not(.out) { opacity: 0.45; filter: grayscale(1); }
+.wrestler.is-out .w-name { text-decoration: line-through; }
+.w-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .w-number { font-size: 22px; font-weight: 800; min-width: 58px; text-align: center; padding: 4px 6px; border-radius: 10px;
   background: var(--surface); font-variant-numeric: tabular-nums; }
 .p0 .w-number { color: var(--p0); }
@@ -236,7 +242,7 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .w-name.ro { flex: 1; font-size: 17px; font-weight: 600; padding: 8px 2px; }
 .w-points { min-width: 70px; margin-left: auto; text-align: right; cursor: help; align-self: center; }
 .w-points-num { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.w-bottom { display: flex; align-items: flex-end; gap: 14px; margin-top: 10px; }
+.w-bottom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; margin-top: 10px; }
 .counter { display: flex; flex-direction: column; gap: 4px; }
 .counter-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -246,7 +252,9 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .btn.plus { height: 44px; padding: 0 14px; font-size: 15px; background: color-mix(in srgb, var(--good) 18%, var(--surface));
   border-color: color-mix(in srgb, var(--good) 45%, var(--border)); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .btn.plus.opp { background: color-mix(in srgb, var(--bad) 16%, var(--surface)); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
-.toggles { display: flex; gap: 6px; }
+/* The toggles get their own line under the number and name. */
+.toggles { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.toggle.out { margin-left: auto; }
 .toggle { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; cursor: pointer;
   font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); white-space: nowrap; }
 .toggle:hover:not(.ro) { border-color: var(--accent); }
@@ -258,6 +266,8 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .toggle.on.winner { color: var(--gold); border-color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, var(--surface)); }
 .toggle.on.non_roster { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 60%, transparent);
   background: color-mix(in srgb, var(--accent-2) 12%, var(--surface)); }
+.toggle.on.out { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 60%, transparent);
+  background: color-mix(in srgb, var(--bad) 12%, var(--surface)); }
 
 /* --------------------------------------------------------------- history */
 .totals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

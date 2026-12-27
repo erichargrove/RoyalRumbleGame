@@ -63,13 +63,16 @@ The app derives "elimination of opponent" points from its own counter, so the to
           "eliminations": 0,
           "opponent_eliminations": 0,
           "final_four": false,
-          "winner": false
+          "winner": false,
+          "out": false
         }
       ]
     }
   ]
 }
 ```
+
+`out` is the Eliminated tick (added in 0.2.0): it only greys the wrestler out on the page and is never part of any score. Files from older versions, without it, load as `false`.
 
 Scores are always computed from this data and never stored, so fixing a mistake never leaves a stale total. The JSON file uses the same safety rules as SaltyBet: atomic save, `.bak` backup, corrupt-file copy, and a lock file so only one copy runs.
 
