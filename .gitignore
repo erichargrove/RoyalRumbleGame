@@ -14,8 +14,15 @@ __pycache__/
 build/
 dist/
 
-# The players' own spin sound: never committed (it may be copyrighted).
-sounds/
+# User-supplied audio is never committed (any case; also a link named sounds).
+[sS][oO][uU][nN][dD][sS]
+*.[mM][pP]3
+*.[oO][gG][gG]
+*.[wW][aA][vV]
+*.[mM]4[aA]
+*.[aA][aA][cC]
+*.[fF][lL][aA][cC]
+*.[oO][pP][uU][sS]
 
 # Screenshots from local UI checks.
 /screenshots/

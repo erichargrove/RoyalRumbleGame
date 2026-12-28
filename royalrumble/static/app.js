@@ -312,6 +312,7 @@ function render() {
   else view = renderLive(S.current);
   app.dataset.view = !st.ready ? "blocked" : !S.players.length ? "first-run"
     : ui.tab !== "rumble" ? ui.tab : S.current ? S.current.status : "home";
+  if (!pickerShown()) stopSpinSound();
   app.replaceChildren(...[view].flat().filter(Boolean));  // null would show as text
 
   if (key) {
@@ -496,10 +497,14 @@ async function loadSpinSound() {
 
 /** Play it from the beginning, for a spin that starts now. */
 function startSpinSound() {
-  if (!ui.sound || document.hidden) return;
+  if (!ui.sound || document.hidden || !pickerShown()) return;
   ui.sound.currentTime = 0;
   ui.sound.play().catch(() => { /* paused again, or blocked by the browser */ });
 }
+
+/** The sound only plays where its mute button is: render() stops it once the
+ *  picker is left. */
+const pickerShown = () => document.getElementById("app").dataset.view === "home";
 
 function stopSpinSound() {
   if (ui.sound) ui.sound.pause();
@@ -665,6 +670,7 @@ function renderPick(e) {
   const start = async () => {
     if (ui.pick !== e) return;                  // a second click while it is sent
     ui.pick = null;
+    stopSpinSound();
     const out = await act("POST", "/api/rumbles",
       { event: e.event, label: e.label, entrants: e.entrants }, "Numbers dealt!");
     if (!out) { ui.pick = e; render(); }
@@ -1600,9 +1606,9 @@ async function boot() {
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpinSound(); });
   window.addEventListener("pagehide", stopSpinSound);
   startPresence();
-  loadSpinSound();
   try {
     setState(await api("GET", "/api/state"));
+    if (S.spin_sound) loadSpinSound();
   } catch (e) {
     document.getElementById("app").replaceChildren(h("section", { class: "card blocked" },
       h("h2", {}, "Can't load the game"), h("p", { class: "detail" }, e.message)));

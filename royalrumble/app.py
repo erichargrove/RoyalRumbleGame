@@ -32,7 +32,7 @@ from . import game as rules
 from .game import Game, GameError
 from .presence import Presence
 from .store import (AlreadyRunningError, LockUnavailableError, StoreError,
-                    default_data_file)
+                    default_data_file, say)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -53,6 +53,7 @@ CONTENT_TYPES = {
 # The sound of the Next Rumble picker is the players' own file, next to the
 # data file. It is never part of the app or the repository.
 SPIN_SOUND = Path("sounds") / "spin.mp3"
+MAX_SPIN_SOUND = 10 * 1024 * 1024  # bytes; the page keeps it in memory
 
 
 class AppStaticFiles(StaticFiles):
@@ -119,6 +120,7 @@ class Session:
         # Set by the launcher: called when open() succeeds after failing
         # (Try again once the other copy is closed).
         self.on_open = None
+        self._sound_too_big_logged = False
         self.open()
 
     @property
@@ -161,6 +163,25 @@ class Session:
                                 or "The data file is not open.")
         return self.game
 
+    def spin_sound(self):
+        """The players' own spin sound, or None: no file, one that can't be
+        read, or one that is too big (said once in the log)."""
+        path = Path(self.data_file).parent / SPIN_SOUND
+        try:
+            if not path.is_file():
+                return None
+            path.open("rb").close()  # there, but can it be read?
+            size = path.stat().st_size
+        except OSError:
+            return None
+        if size <= MAX_SPIN_SOUND:
+            return path
+        if not self._sound_too_big_logged:
+            self._sound_too_big_logged = True
+            say(f"The spin sound is not used: {path} is over "
+                f"{MAX_SPIN_SOUND // (1024 * 1024)} MB.")
+        return None
+
     def status(self):
         g = self.game
         store = g.store if g else None
@@ -197,6 +218,8 @@ class Session:
             "current": current,
             "totals": totals,
             "ranked_rumbles": ranked,
+            # So the page only asks for the sound when there is one.
+            "spin_sound": self.spin_sound() is not None,
             "limits": {
                 "min_entrants": rules.MIN_ENTRANTS,
                 "max_entrants": rules.MAX_ENTRANTS,
@@ -601,17 +624,17 @@ def create_app(session: Session | None = None, data_file=None,
     def spin_sound():
         """The players' own sound for a spin, if they added one. The path is
         fixed: nothing in the request has a say in it."""
-        path = Path(session.data_file).parent / SPIN_SOUND
-        try:
-            if not path.is_file():
-                raise FileNotFoundError(path)
-            path.open("rb").close()  # there, but can it be read?
-        except OSError:
+        with session.lock:
+            path = session.spin_sound()
+        # Other sites can't use the reply (or tell it from the 404), so they
+        # can't find out about the file. no-cache: a replaced file is heard
+        # after a reload.
+        headers = {"Cross-Origin-Resource-Policy": "same-origin",
+                   "Cache-Control": "no-cache"}
+        if path is None:
             return JSONResponse({"detail": "There is no spin sound."},
-                                status_code=404)
-        # no-cache: a replaced file is heard after a reload.
-        return FileResponse(path, media_type="audio/mpeg",
-                            headers={"Cache-Control": "no-cache"})
+                                status_code=404, headers=headers)
+        return FileResponse(path, media_type="audio/mpeg", headers=headers)
 
     # -------------------------------------------------------- frontend
 

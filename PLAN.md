@@ -247,7 +247,7 @@ Eric wants a sound when the wheel or slot machine spins. This reverses the 0.3.0
 ### Decisions
 - **The file is Eric's own and is never committed or bundled.** It is Eric's own MP3, kept outside the repo, which is public. The app plays a file the user drops in a `sounds/` folder next to the data file, named `spin.mp3`. `sounds/` is git-ignored and not in PyInstaller builds or releases.
 - **No file means no sound, no error.** The page asks `GET /api/spin-sound` (404 if the file is missing, otherwise streams it with `audio/mpeg`). If it is 404 the speaker button is hidden.
-- **Playback:** starts when a spin starts (wheel or slot machine). The clip is about 7.2 s and the spin is 7 s, so they line up; do not stretch or cut either. **Spin again** stops the old clip and restarts from the beginning (no overlapping). With `prefers-reduced-motion` there is no spin, so no sound. Browsers block audio before the first click; the spin button click counts, so this is fine.
+- **Playback:** starts when a spin starts (wheel or slot machine). A clip of about the length of the spin (7 s) lines up with it; do not stretch or cut either. **Spin again** stops the old clip and restarts from the beginning (no overlapping). With `prefers-reduced-motion` there is no spin, so no sound. Browsers block audio before the first click; the spin button click counts, so this is fine.
 - **Control:** one speaker/mute toggle near the picker. The choice is remembered in the browser (localStorage), default unmuted. No volume slider.
 - **Spin stops early or the tab is hidden:** pause the clip when the page is left (switching tabs or reloading) and when a new spin begins.
 - **Version:** bump to **0.3.1**. README gets a short "Spin sound" section (where to put the file) and PLAN is updated.
@@ -266,6 +266,8 @@ The name is fixed: exactly `spin.mp3` (Eric chose this over "any mp3 in the fold
 ### Decisions made while building
 - **The clip is loaded into memory when the page loads**, so it starts together with the spin. A file the browser can't play counts as no file (no button).
 - **Muting only silences the clip**, so unmuting during a spin is still in step with it.
-- **"Leaving the page"** means another browser tab, a minimised window, a reload or closing it; the clip then stays off for the rest of that spin. The app's own tabs (History, Ranking) don't stop it, as the spin goes on there too. Quitting stops it.
-- **An unreadable `spin.mp3`**, or a folder with that name, is a 404 like a missing one.
-- **`packaging/build.py` stops** if an MP3 ends up in the built program.
+- **"Leaving the page"** means another browser tab, a minimised window, a reload or closing it; the clip then stays off for the rest of that spin. The same goes for starting the Rumble and for the app's own tabs (History, Ranking), as the mute button is only in the picker: where it can't be muted, it doesn't play. Quitting stops it.
+- **An unreadable `spin.mp3`**, or a folder with that name, is a 404 like a missing one. So is one over 10 MB, which is also logged once.
+- **`/api/state` says whether there is a sound** (`spin_sound`), and the page only asks for the file then, so a missing one is no error in the browser's console either.
+- **Other sites can't find out about the file**: `Cross-Origin-Resource-Policy: same-origin` on both the file and the 404.
+- **`packaging/build.py` stops** if an audio file, or anything named `sounds`, ends up in the built program. `.gitignore` covers the same names, in any case.

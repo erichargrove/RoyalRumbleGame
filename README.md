@@ -168,13 +168,13 @@ The app doesn't come with one. Put an MP3 named exactly `spin.mp3` in a
 - Windows: `%APPDATA%\RoyalRumbleGame\sounds\spin.mp3`
 - With `ROYALRUMBLE_DATA_FILE` set: `sounds/spin.mp3` next to that file
 
-Then reload the page. Files with another name are ignored. The folder is
+Then reload the page. Files with another name, or over 10 MB, are ignored. The folder is
 outside the app, so a new version keeps your sound, and the downloaded app and
 one run from source share it.
 
 A spin takes 7 seconds, so a clip of about that length fits best. It starts
-with the spin and starts over with **Spin again**; it stops when you switch to
-another browser tab or reload. The speaker button (🔊) at the top of the
+with the spin and starts over with **Spin again**; it stops when you start the
+Rumble, go to History or Ranking, switch to another browser tab or reload. The speaker button (🔊) at the top of the
 picker mutes it, and the browser remembers that. Without a `spin.mp3` there is
 no button and no sound. There is no spin, so no sound, if your system asks for
 reduced motion.
@@ -244,7 +244,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 
 | Method and path | What it does |
 | --- | --- |
-| `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file, `ranked_rumbles` (ids of the Rumbles in the ranking) |
+| `GET /api/state` | Players, the current Rumble (with points), all-time totals, limits, status of the data file, `ranked_rumbles` (ids of the Rumbles in the ranking), `spin_sound` (whether there is a [spin sound](#spin-sound)) |
 | `POST /api/players` | `{"names": [a, b]}`: set or rename the two players |
 | `POST /api/rumbles` | `{"event": "Royal Rumble 1997", "entrants": 30, "label": ""}`: create a Rumble and deal the numbers (`event` required, the others optional) |
 | `GET /api/rumbles/{id}` | One Rumble with its points |
@@ -265,7 +265,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `POST /api/pool` | `{"event": "Royal Rumble 1999", "label"?, "entrants"?}`: add an entry; a duplicate is refused. Replies with `pool` and the new `entry` too |
 | `DELETE /api/pool/{id}` | Remove an entry |
 | `POST /api/pool/spin` | Pick a random `entry` (also replies with the `pool` it came from); changes nothing. `409` when the pool is empty |
-| `GET /api/spin-sound` | The players' own [spin sound](#spin-sound) (`audio/mpeg`); `404` when there is none |
+| `GET /api/spin-sound` | The players' own [spin sound](#spin-sound) (`audio/mpeg`); `404` when there is none (or it is over 10 MB) |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
@@ -345,6 +345,14 @@ can't be opened by 0.2.x or older versions of the app.
 The tests only ever use temporary folders, never your real data file. They
 run on Linux and Windows with Python 3.11 and 3.13 in GitHub Actions.
 
+The spin sound also has a test in a real browser, skipped unless Playwright
+and a browser for it are installed:
+
+```sh
+.venv/bin/pip install -e ".[dev,browser]"
+.venv/bin/playwright install chromium-headless-shell
+```
+
 To try changes without touching your real data, point the app at a scratch
 file:
 
@@ -367,8 +375,8 @@ program (it starts it without a console on a temporary data file, checks the
 page, static files, the bundled history, ranking and pool, saving, a second launch,
 Quit and the lock), then packs it
 as `dist/RoyalRumble-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
-(Linux). `--no-test` skips the smoke test. It stops if an MP3 got into
-the build: the [spin sound](#spin-sound) is never shipped.
+(Linux). `--no-test` skips the smoke test. It stops if an audio file got into
+the build: user-supplied audio ([spin sound](#spin-sound)) is never bundled.
 
 GitHub Actions (`.github/workflows/build.yml`) runs the tests, then builds and
 smoke tests on Windows and Linux for pull requests that touch the app.
