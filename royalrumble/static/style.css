@@ -214,7 +214,7 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .player-name { font-size: 22px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-panel.p0 .player-name { color: var(--p0); }
 .player-panel.p1 .player-name { color: var(--p1); }
-.panel-total { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.panel-total { white-space: nowrap; font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .numbers { display: flex; gap: 12px; flex-wrap: wrap; }
 .number-chip { flex: 1; min-width: 90px; text-align: center; font-size: 34px; font-weight: 800; padding: 18px 8px;
   border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
@@ -224,7 +224,8 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 
 /* -------------------------------------------------------------- wrestler */
 .wrestlers { display: flex; flex-direction: column; gap: 12px; }
-.wrestler { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+/* A size container: the counters below adapt to the card's own width. */
+.wrestler { container: wrestler / inline-size; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
 .wrestler.is-ff { border-color: color-mix(in srgb, var(--good) 60%, var(--border)); }
 .wrestler.is-winner { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 24px -12px var(--gold); }
 /* Eliminated from the match: greyed out, but every control still works
@@ -240,18 +241,43 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .p1 .w-number { color: var(--p1); }
 input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; background: var(--surface); }
 .w-name.ro { flex: 1; font-size: 17px; font-weight: 600; padding: 8px 2px; }
-.w-points { min-width: 70px; margin-left: auto; text-align: right; cursor: help; align-self: center; }
+.w-points { min-width: 70px; text-align: right; cursor: help; align-self: center; white-space: nowrap; }
 .w-points-num { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.w-bottom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; margin-top: 10px; }
-.counter { display: flex; flex-direction: column; gap: 4px; }
+/* The two counters, and the points in a column of their own on the right, so
+   they never wrap. Only the card's width picks the layout, never the length of
+   a name, so both players' cards always match; a name too long is cut with "…". */
+.w-bottom { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(max-content, 1fr);
+  align-items: end; gap: 14px; margin-top: 10px; }
+.counter { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .counter-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counter-row { display: flex; align-items: center; gap: 6px; }
 .w-count { min-width: 34px; text-align: center; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.btn.minus { width: 40px; height: 44px; padding: 0; font-size: 22px; }
+.btn.minus { flex: none; width: 40px; height: 44px; padding: 0; font-size: 22px; }
 .btn.plus { height: 44px; padding: 0 14px; font-size: 15px; background: color-mix(in srgb, var(--good) 18%, var(--surface));
-  border-color: color-mix(in srgb, var(--good) 45%, var(--border)); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border)); max-width: 190px; min-width: 0; }
+.btn.plus span { overflow: hidden; text-overflow: ellipsis; }
+.btn.plus .short { display: none; }
 .btn.plus.opp { background: color-mix(in srgb, var(--bad) 16%, var(--surface)); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+/* A narrower card: first tighten up, then shorten the button text. The page's
+   own minimum width keeps a card wide enough for the last step. */
+@container wrestler (max-width: 600px) {
+  .w-bottom { gap: 10px; }
+  .counter-row { gap: 4px; }
+  .w-count { min-width: 30px; }
+  .btn.minus { width: 36px; }
+  .btn.plus { padding: 0 10px; }
+}
+@container wrestler (max-width: 510px) {
+  .btn.plus .full { display: none; }
+  .btn.plus .short { display: block; }
+}
+@container wrestler (max-width: 450px) {
+  .w-bottom { gap: 8px; }
+  .w-points { min-width: 56px; }
+  .btn.minus { width: 32px; }
+  .btn.plus { padding: 0 8px; }
+}
 /* The toggles get their own line under the number and name. */
 .toggles { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
 .toggle.out { margin-left: auto; }
