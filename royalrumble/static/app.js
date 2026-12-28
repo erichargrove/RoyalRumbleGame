@@ -603,7 +603,10 @@ function counter(r, w, kind, readOnly) {
         class: `btn plus ${opp ? "opp" : ""}`, type: "button",
         title: opp ? `Eliminated one of ${other}'s wrestlers: counts as an elimination, +2 points` : "Eliminated someone: +1 point",
         "aria-label": `Plus one ${opp ? `elimination of ${other}'s wrestler` : "elimination"} for #${w.number}`,
-        onclick: () => send(1) }, opp ? `+ ${other}'s wrestler` : "+ Elimination")));
+        onclick: () => send(1) },
+      // The stylesheet shows the short text when the card is narrow.
+      h("span", { class: "full" }, opp ? `+ ${other}'s wrestler` : "+ Elimination"),
+      h("span", { class: "short" }, opp ? `+ ${other}'s` : "+ Elim"))));
 }
 
 function toggle(r, w, field, label, readOnly, title) {
