@@ -1,4 +1,4 @@
-"""The Rumbles and the ranking that ship with the app (``data/``).
+"""The Rumbles, the ranking and the pool that ship with the app (``data/``).
 
 ``data/history.json`` has the same format as the data file. Each start adds
 the bundled Rumbles the player's data file doesn't have yet, so a new
@@ -9,16 +9,21 @@ date is corrected (it can't be edited in the app).
 to a data file that has never had a ranking (no ``ranking`` key), so a
 ranking that was cleared stays empty and a later release never reorders or
 changes the players' own list.
+
+``data/pool.json`` is the pool the Next Rumble picker draws from, added the
+same way: only to a data file without a ``pool`` key.
 """
 
 import copy
 from pathlib import Path
 
-from .game import Game, check_ranking, empty_data, name_key, validate_data
+from .game import (Game, check_pool, check_ranking, empty_data, name_key,
+                   validate_data)
 from .store import DataFileError, parse_json, say
 
 HISTORY_FILE = Path(__file__).resolve().parent / "data" / "history.json"
 RANKING_FILE = Path(__file__).resolve().parent / "data" / "ranking.json"
+POOL_FILE = Path(__file__).resolve().parent / "data" / "pool.json"
 
 
 def load_bundled(path=HISTORY_FILE):
@@ -41,6 +46,23 @@ def load_bundled_ranking(path=RANKING_FILE):
     check_ranking({**empty_data(), "ranking": [
         {"id": i + 1, **e, "rumble_id": None} for i, e in enumerate(entries)]})
     return [{"event": e["event"], "label": e["label"]} for e in entries]
+
+
+def load_bundled_pool(path=POOL_FILE):
+    """The bundled pool: a list of ``{"event", "label", "entrants"}``,
+    checked like the pool of a data file."""
+    data = parse_json(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.keys() != {"pool"} \
+            or not isinstance(data["pool"], list):
+        raise DataFileError("pool.json must be {\"pool\": [...]}")
+    entries = data["pool"]
+    for e in entries:
+        if not isinstance(e, dict) \
+                or e.keys() != {"event", "label", "entrants"}:
+            raise DataFileError("Each bundled pool entry needs exactly an "
+                                "event, a label and entrants")
+    check_pool({"pool": [{"id": i + 1, **e} for i, e in enumerate(entries)]})
+    return entries
 
 
 def _deal_key(rumble):
@@ -99,8 +121,9 @@ def add_bundled(game, bundled):
 
 def open_game(data_file=None):
     """Open the game with the bundled Rumbles and, for a data file that
-    never had a ranking, the bundled ranking added (what the app starts).
-    The Rumbles come first, so the ranking links the bundled ones."""
+    never had them, the bundled ranking and pool added (what the app
+    starts). The Rumbles come first, so the ranking links the bundled ones;
+    the pool comes last, so it leaves out what is already in either."""
     game = Game(data_file)
     try:
         added = add_bundled(game, load_bundled())
@@ -113,4 +136,20 @@ def open_game(data_file=None):
             say("Added the ranking that comes with the app.")
     except Exception as e:  # noqa: BLE001 - the game works without it
         say(f"Could not add the ranking that comes with the app: {e}")
+    _add_bundled_pool(game)
+    # The pool is the only way to start a Rumble, so a file that was started
+    # over gets it straight away, not at the next launch.
+    game.on_start_over = lambda: _add_bundled_pool(game)
     return game
+
+
+def _add_bundled_pool(game):
+    """Seed the pool; returns whether anything was changed (and saved)."""
+    try:
+        added = game.seed_pool(load_bundled_pool())
+    except Exception as e:  # noqa: BLE001 - the game works without it
+        say(f"Could not add the pool that comes with the app: {e}")
+        return False
+    if added:
+        say(f"Added the pool of {added} Rumble(s) that comes with the app.")
+    return bool(added)

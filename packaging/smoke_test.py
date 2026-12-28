@@ -136,6 +136,12 @@ def main(argv):
         assert linked == ["Royal Rumble 1990"], f"linked: {linked}"
         print("ok: a new install has the bundled ranking, 1990 linked")
 
+        pool = api(base + "api/pool")["pool"]
+        assert len(pool) == 38, f"bundled pool: {pool}"
+        pick = api(base + "api/pool/spin", "POST")["entry"]
+        assert pick in pool, f"spin: {pick}"
+        print("ok: a new install has the bundled pool, and it spins")
+
         state = api(base + "api/state")
         assert state["status"]["can_quit"], "Quit button not offered"
         api(base + "api/players", "POST", {"names": ["Smoke", "Test"]})

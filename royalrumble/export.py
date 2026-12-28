@@ -51,7 +51,7 @@ def finished(data):
 
 def to_json(data):
     """Players, every finished Rumble with its scores, the per-event
-    totals, the all-time totals and the ranking."""
+    totals, the all-time totals, the ranking and the pool."""
     players = data["players"]
     rumbles = []
     for r in finished(data):
@@ -68,7 +68,8 @@ def to_json(data):
             "players": list(players), "rumbles": rumbles,
             "events": scoring.event_totals(data["rumbles"]),
             "totals": scoring.all_time_totals(data["rumbles"]),
-            "ranking": ranking_json(data)}
+            "ranking": ranking_json(data),
+            "pool": [dict(e) for e in data.get("pool", [])]}
 
 
 def ranking_json(data):

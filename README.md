@@ -86,10 +86,17 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
 - **First run** already has the players and Rumbles that ship with the app (see
   [Bundled Rumbles](#bundled-rumbles)). The players can be renamed later on
   the Home screen.
-- **Home** starts a new Rumble: the event name (required, e.g. "Royal Rumble
-  1997"; a "Same as last" shortcut fills in the previous one for the other
-  Rumble of that night), the entrant count (10 to 60, with 20/30/40/50 shortcuts)
-  and an optional label (Men's, Women's or anything else).
+- **Home** picks the next Rumble from the pool of those you still want to
+  watch, with a **Wheel** or a **Slot machine** (the last one used is
+  remembered). A spin takes about 5 seconds; every Rumble in the pool is
+  equally likely, and the pick is made before the animation starts. If your
+  system asks for reduced motion, the pick shows straight away. Then **Start
+  this Rumble** deals the numbers for it (30 entrants, 50 for the Greatest
+  Royal Rumble), or **Spin again** picks anew; spins change nothing and are
+  not kept. **Manage pool** unfolds the list, to add a Rumble (event and
+  optional label) or remove one. A Rumble leaves the pool by itself when you
+  finish it; reopening it doesn't put it back. With an empty pool, add a
+  Rumble first.
 - **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
   change the entrant count (deals again), or discard. **Start Rumble** locks
   the numbers.
@@ -143,6 +150,10 @@ it, the page says so and offers what can be done (start over, try again).
 | --- | --- |
 | ![Setup](docs/screenshots/setup.png) | ![History](docs/screenshots/history.png) |
 
+| Next Rumble: the wheel | Next Rumble: the slot machine |
+| --- | --- |
+| ![The wheel](docs/screenshots/picker-wheel.png) | ![The slot machine](docs/screenshots/picker-slot.png) |
+
 ![The ranking](docs/screenshots/ranking.png)
 
 ## Scoring
@@ -193,6 +204,9 @@ mistake never leaves a stale total. All of it lives in
   already on the list. Renaming a ranked Rumble renames its entry (refused
   if another entry already has the new name); reopening it changes nothing;
   an entry whose Rumble is gone keeps its event and label without a link.
+- The pool has each event+label pair once (case doesn't matter), with the
+  same name rules. Finishing a Rumble removes the entry with its event and
+  label, in the same save.
 
 ## API
 
@@ -216,12 +230,16 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}` | `{"name"?, "non_roster"?, "final_four"?, "winner"?, "out"?}` (`out`: the Eliminated tick, display only) |
 | `POST /api/rumbles/{id}/wrestlers/{player}/{number}/eliminations` | `{"kind": "plain" \| "opponent", "delta": 1 \| -1}` |
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
-| `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals and the ranking) |
+| `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals, the ranking and the pool) |
 | `GET /api/ranking` | The ranking, best first: `position`, `id`, `event`, `label`, `rumble_id` and, for a linked Rumble, `rumble` (status, scores, leader, winner) |
 | `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking` and the new `entry` too |
 | `POST /api/ranking/{id}/move` | `{"position": n}` (drag and drop) or `{"direction": "up" \| "down"}` (the arrows) |
 | `DELETE /api/ranking/{id}` | Remove an entry (its Rumble stays in History) |
 | `GET /api/ranking.csv` | Download the ranking: position, event, label, played in app, Rumble winner, both players' points, who won |
+| `GET /api/pool` | The pool: `id`, `event`, `label`, `entrants` (null: the default 30) |
+| `POST /api/pool` | `{"event": "Royal Rumble 1999", "label"?, "entrants"?}`: add an entry; a duplicate is refused. Replies with `pool` and the new `entry` too |
+| `DELETE /api/pool/{id}` | Remove an entry |
+| `POST /api/pool/spin` | Pick a random `entry` (also replies with the `pool` it came from); changes nothing. `409` when the pool is empty |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
@@ -278,6 +296,18 @@ The data file keeps the ranking in its `ranking` list (the order is the
 ranking) and `ranking_next_id`, so an entry's id is never used again. A data
 file with a ranking can't be opened by 0.1.x versions of the app.
 
+### Bundled pool
+
+`royalrumble/data/pool.json` is the pool that ships with the app: 38 Rumbles
+(`{"pool": [{"event": ..., "label": ..., "entrants": null}, ...]}`). It is
+added only to a data file that has no `pool` key (a new install, a data file
+from 0.2.x or older, or after starting over), leaving out any Rumble you have
+already finished or ranked. A pool you emptied stays empty, and a later
+release never changes your list.
+
+The data file keeps it in `pool` and `pool_next_id`. A data file with a pool
+can't be opened by 0.2.x or older versions of the app.
+
 ## Development
 
 ```sh
@@ -307,7 +337,7 @@ can't build for another OS, so each one is built on its own OS:
 
 This builds `dist/RoyalRumble/`, runs `packaging/smoke_test.py` on the built
 program (it starts it without a console on a temporary data file, checks the
-page, static files, the bundled history and ranking, saving, a second launch,
+page, static files, the bundled history, ranking and pool, saving, a second launch,
 Quit and the lock), then packs it
 as `dist/RoyalRumble-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
 (Linux). `--no-test` skips the smoke test.
