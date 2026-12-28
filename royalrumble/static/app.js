@@ -20,6 +20,7 @@ const THEME_KEY = "royalrumble.theme";
 const PICKER_KEY = "royalrumble.picker";
 const PICKERS = [["wheel", "🎡 Wheel"], ["slot", "🎰 Slot machine"]];
 const SPIN_MS = 5000;                     // how long a spin takes
+const SPIN_UP = 0.3;                      // the share of it spent getting up to speed
 const LANDED_MS = 900;                    // then the winner shows before the confirm screen
 const REEL_ROWS = 48;                     // how many rows the slot machine rolls
 const REEL_ROW_PX = 72;                   // height of .reel-row in style.css
@@ -524,7 +525,17 @@ function spinFrame() {
   requestAnimationFrame(spinFrame);
 }
 
-const easeOut = (x) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 4;
+/** How far a spin is (0 to 1) at a share x of its time. It moves like
+ *  something heavy: the speed builds up from nothing until SPIN_UP (as
+ *  sin², so the push is smooth too), then runs down to a crawl (as
+ *  (1 - u²)²). This is the area under that speed. */
+function spinEase(x) {
+  const a = SPIN_UP;
+  const up = (y) => y / 2 - (a / (2 * Math.PI)) * Math.sin((Math.PI * y) / a);
+  const down = (u) => (1 - a) * (u - (2 * u ** 3) / 3 + u ** 5 / 5);
+  const t = Math.min(1, Math.max(0, x));
+  return (t < a ? up(t) : up(a) + down((t - a) / (1 - a))) / (up(a) + down(1));
+}
 
 // The pointer is on the right, where the winning name reads level. Slice i
 // is centred (i + 0.5) slices clockwise from there.
@@ -534,10 +545,10 @@ function planWheel(s) {
   // Stop somewhere in the slice, not always dead centre.
   const target = -(i + 0.5 + (Math.random() - 0.5) * 0.7) * slice;
   s.from = ui.wheelAngle;
-  s.to = s.from + 360 * 6 + ((((target - s.from) % 360) + 360) % 360);
+  s.to = s.from + 360 * 5 + ((((target - s.from) % 360) + 360) % 360);
 }
 
-const wheelAngleAt = (s, t) => s.from + (s.to - s.from) * easeOut(t / SPIN_MS);
+const wheelAngleAt = (s, t) => s.from + (s.to - s.from) * spinEase(t / SPIN_MS);
 
 // The strip starts with the rows it ends on (the pick in the middle of
 // three) and ends with the rows showing now, so it rolls downwards from now
@@ -553,7 +564,7 @@ function planReel(s) {
 }
 
 function reelOffsetAt(s, t) {
-  return -(s.strip.length - 3) * REEL_ROW_PX * (1 - easeOut(t / SPIN_MS));
+  return -(s.strip.length - 3) * REEL_ROW_PX * (1 - spinEase(t / SPIN_MS));
 }
 
 function idleReel(pool) {
