@@ -230,7 +230,7 @@ Sound, spin history, weighted odds, per-player pools, pools beyond Royal Rumbles
 ### Decisions made while building
 - **The draw is made by the server** (`POST /api/pool/spin`), before the animation starts. The reply includes the pool it was drawn from, so the page animates exactly that list.
 - **The wheel's pointer is on the right**, where the winning name reads level. Slices show short names ("2018 Men's"); the confirm screen shows the full event. The slot machine is one wide reel showing the full event name and its label (at Eric's request; three reels showing the same name looked odd). The winner is marked for a moment (0.9 s) after the 5 second spin, then the confirm screen shows.
-- **Weight** (at Eric's request): both pickers build up speed over the first 1.5 seconds, then run down to a slow stop, rather than starting at full speed.
+- **Weight** (at Eric's request): both pickers build up speed over the first half second, then run down to a slow stop, rather than starting at full speed.
 - **While spinning**, the picker switch and adding to or removing from the pool wait. Going to another tab and back doesn't disturb a spin or a pick.
 - **Seeding leaves out Rumbles already finished or ranked** in that data file (case-insensitive), so nothing already watched is in the pool.
 - **After starting over** from a data file that couldn't be loaded, the pool is added straight away, as it is the only way to start a Rumble.
