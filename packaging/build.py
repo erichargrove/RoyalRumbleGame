@@ -12,6 +12,7 @@ RoyalRumble-<version>-<os>-<arch>.zip (Windows) or .tar.gz (Linux) in dist/.
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import shutil
 import subprocess
@@ -24,6 +25,8 @@ DIST = ROOT / "dist"
 sys.path.insert(0, str(ROOT))
 
 from royalrumble import __version__  # noqa: E402
+
+AUDIO = {".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".opus"}
 
 
 def os_name():
@@ -52,6 +55,24 @@ def archive():
     return out
 
 
+def check_no_sounds(root=None):
+    """User-supplied audio is never bundled: stop if there is an audio file,
+    or anything named "sounds", in the built program. A link counts by its
+    own name and by the name of what it points to."""
+    found = []
+    for folder, dirs, files in os.walk(root or DIST / "RoyalRumble"):
+        for name in dirs + files:
+            path = Path(folder, name)
+            names = [path]
+            if path.is_symlink():
+                names.append(Path(os.path.realpath(path)))
+            if any(p.suffix.lower() in AUDIO or p.name.lower() == "sounds"
+                   for p in names):
+                found.append(str(path))
+    if found:
+        raise SystemExit(f"The build contains user-supplied audio: {found}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-test", action="store_true",
@@ -65,6 +86,7 @@ def main(argv=None):
                     "--workpath", str(ROOT / "build" / "pyinstaller"),
                     str(ROOT / "packaging" / "royalrumble.spec")],
                    check=True, cwd=ROOT)
+    check_no_sounds()
     if not args.no_test:
         subprocess.run([sys.executable, str(ROOT / "packaging" / "smoke_test.py"),
                         str(executable())], check=True)
