@@ -14,5 +14,8 @@ __pycache__/
 build/
 dist/
 
+# The players' own spin sound: never committed (it may be copyrighted).
+sounds/
+
 # Screenshots from local UI checks.
 /screenshots/

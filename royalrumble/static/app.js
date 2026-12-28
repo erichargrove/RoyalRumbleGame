@@ -18,6 +18,7 @@ const THEMES = [
 ];
 const THEME_KEY = "royalrumble.theme";
 const PICKER_KEY = "royalrumble.picker";
+const MUTED_KEY = "royalrumble.spinMuted";
 const PICKERS = [["wheel", "🎡 Wheel"], ["slot", "🎰 Slot machine"]];
 const SPIN_MS = 7000;                     // how long a spin takes
 const SPIN_UP_MS = 750;                   // the part of it spent getting up to speed
@@ -113,6 +114,8 @@ const ui = {
   picker: "wheel",              // wheel | slot (remembered in the browser)
   spin: null,                   // the spin going on: {waiting: true}, then see spinPool()
   pick: null,                   // the pool entry it picked, waiting for a yes
+  sound: null,                  // the players' own spin sound (an Audio), if there is one
+  muted: false,                 // its mute button (remembered in the browser)
   wheelAngle: 0,                // where the wheel stopped, in degrees
   reel: null,                   // the three rows the slot machine stopped on
   setupEntrants: null,          // entrant count typed on the Setup screen
@@ -474,8 +477,45 @@ function setPicker(kind) {
   render();
 }
 
+// The spin sound is the players' own file (sounds/spin.mp3 next to the data
+// file). Without one there is no sound and no mute button.
+
+async function loadSpinSound() {
+  try {
+    const res = await fetch("/api/spin-sound");
+    if (!res.ok) return;
+    // Kept in memory, so it starts together with the spin.
+    const sound = new Audio(URL.createObjectURL(await res.blob()));
+    sound.muted = ui.muted;
+    // Not something the browser can play: the same as no file.
+    sound.addEventListener("error", () => { ui.sound = null; render(); });
+    ui.sound = sound;
+    render();
+  } catch { /* no sound then */ }
+}
+
+/** Play it from the beginning, for a spin that starts now. */
+function startSpinSound() {
+  if (!ui.sound || document.hidden) return;
+  ui.sound.currentTime = 0;
+  ui.sound.play().catch(() => { /* paused again, or blocked by the browser */ });
+}
+
+function stopSpinSound() {
+  if (ui.sound) ui.sound.pause();
+}
+
+/** Muting only silences it, so unmuting during a spin is still in step. */
+function toggleMuted() {
+  ui.muted = !ui.muted;
+  if (ui.sound) ui.sound.muted = ui.muted;
+  try { localStorage.setItem(MUTED_KEY, ui.muted ? "1" : "0"); } catch { /* ignore */ }
+  render();
+}
+
 async function spinPool() {
   if (ui.spin) return;
+  stopSpinSound();
   ui.spin = { waiting: true };
   ui.pick = null;
   ui.confirm = null;
@@ -493,6 +533,7 @@ async function spinPool() {
     return;
   }
   ui.spin = s;
+  startSpinSound();
   render();
   requestAnimationFrame(spinFrame);
 }
@@ -662,7 +703,10 @@ function renderPicker() {
       h("div", { class: "picker-switch", role: "group", "aria-label": "Picker" },
         PICKERS.map(([k, name]) => h("button", { type: "button", class: `chip${ui.picker === k ? " on" : ""}`,
           "aria-pressed": String(ui.picker === k), "data-key": `picker:${k}`, disabled: !!ui.spin,
-          onclick: () => setPicker(k) }, name)))),
+          onclick: () => setPicker(k) }, name))),
+      ui.sound ? h("button", { class: "icon-btn mute-btn", type: "button", "data-key": "mute",
+        "aria-label": "Mute the spin sound", "aria-pressed": String(ui.muted),
+        title: ui.muted ? "Spin sound is off" : "Spin sound is on", onclick: toggleMuted }, ui.muted ? "🔇" : "🔊") : null),
     stage);
 }
 
@@ -1513,6 +1557,7 @@ async function quit() {
     return;
   }
   ui.stopped = true;
+  stopSpinSound();
   if (presence) presence.close();
   document.getElementById("banners").replaceChildren();
   document.getElementById("tabs").hidden = true;
@@ -1529,6 +1574,7 @@ async function quit() {
 async function boot() {
   setupThemes();
   try { if (localStorage.getItem(PICKER_KEY) === "slot") ui.picker = "slot"; } catch { /* storage blocked */ }
+  try { ui.muted = localStorage.getItem(MUTED_KEY) === "1"; } catch { /* storage blocked */ }
   holdRendering();
   readHash();
   window.addEventListener("hashchange", () => {
@@ -1550,7 +1596,11 @@ async function boot() {
       }
     }
   });
+  // Leaving the page (another browser tab, a reload) ends the spin sound.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpinSound(); });
+  window.addEventListener("pagehide", stopSpinSound);
   startPresence();
+  loadSpinSound();
   try {
     setState(await api("GET", "/api/state"));
   } catch (e) {

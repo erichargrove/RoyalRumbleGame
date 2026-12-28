@@ -52,6 +52,14 @@ def archive():
     return out
 
 
+def check_no_sounds():
+    """The spin sound is the players' own file and must never be shipped."""
+    found = [str(p) for p in (DIST / "RoyalRumble").rglob("*")
+             if p.suffix.lower() == ".mp3"]
+    if found:
+        raise SystemExit(f"The build contains a sound file: {found}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-test", action="store_true",
@@ -65,6 +73,7 @@ def main(argv=None):
                     "--workpath", str(ROOT / "build" / "pyinstaller"),
                     str(ROOT / "packaging" / "royalrumble.spec")],
                    check=True, cwd=ROOT)
+    check_no_sounds()
     if not args.no_test:
         subprocess.run([sys.executable, str(ROOT / "packaging" / "smoke_test.py"),
                         str(executable())], check=True)

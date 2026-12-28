@@ -50,6 +50,10 @@ CONTENT_TYPES = {
     ".woff2": "font/woff2",
 }
 
+# The sound of the Next Rumble picker is the players' own file, next to the
+# data file. It is never part of the app or the repository.
+SPIN_SOUND = Path("sounds") / "spin.mp3"
+
 
 class AppStaticFiles(StaticFiles):
     """StaticFiles with fixed content types and no-cache.
@@ -592,6 +596,22 @@ def create_app(session: Session | None = None, data_file=None,
         with session.lock:
             g = session.require_game()
             return {"entry": g.spin_pool(), "pool": g.pool()}
+
+    @app.get("/api/spin-sound")
+    def spin_sound():
+        """The players' own sound for a spin, if they added one. The path is
+        fixed: nothing in the request has a say in it."""
+        path = Path(session.data_file).parent / SPIN_SOUND
+        try:
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            path.open("rb").close()  # there, but can it be read?
+        except OSError:
+            return JSONResponse({"detail": "There is no spin sound."},
+                                status_code=404)
+        # no-cache: a replaced file is heard after a reload.
+        return FileResponse(path, media_type="audio/mpeg",
+                            headers={"Cache-Control": "no-cache"})
 
     # -------------------------------------------------------- frontend
 

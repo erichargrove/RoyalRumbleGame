@@ -93,7 +93,7 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   system asks for reduced motion, the pick shows straight away. Then **Start
   this Rumble** deals the numbers for it with that event's entrant count (30;
   20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble), or **Spin again** picks anew; spins change nothing and are
-  not kept. **Manage pool** unfolds the list, to add a Rumble (event and
+  not kept. You can add a [spin sound](#spin-sound). **Manage pool** unfolds the list, to add a Rumble (event and
   optional label) or remove one. A Rumble leaves the pool by itself when you
   finish it or rank it; reopening it or removing it from the ranking doesn't
   put it back. With an empty pool, add a
@@ -156,6 +156,28 @@ it, the page says so and offers what can be done (start over, try again).
 | ![The wheel](docs/screenshots/picker-wheel.png) | ![The slot machine](docs/screenshots/picker-slot.png) |
 
 ![The ranking](docs/screenshots/ranking.png)
+
+## Spin sound
+
+The wheel and the slot machine can play a sound of your own while they spin.
+The app doesn't come with one. Put an MP3 named exactly `spin.mp3` in a
+`sounds` folder next to the data file (create the folder if it isn't there):
+
+- Linux: `~/.local/share/royalrumble/sounds/spin.mp3` (or
+  `$XDG_DATA_HOME/royalrumble/sounds/spin.mp3`)
+- Windows: `%APPDATA%\RoyalRumbleGame\sounds\spin.mp3`
+- With `ROYALRUMBLE_DATA_FILE` set: `sounds/spin.mp3` next to that file
+
+Then reload the page. Files with another name are ignored. The folder is
+outside the app, so a new version keeps your sound, and the downloaded app and
+one run from source share it.
+
+A spin takes 7 seconds, so a clip of about that length fits best. It starts
+with the spin and starts over with **Spin again**; it stops when you switch to
+another browser tab or reload. The speaker button (🔊) at the top of the
+picker mutes it, and the browser remembers that. Without a `spin.mp3` there is
+no button and no sound. There is no spin, so no sound, if your system asks for
+reduced motion.
 
 ## Scoring
 
@@ -243,6 +265,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `POST /api/pool` | `{"event": "Royal Rumble 1999", "label"?, "entrants"?}`: add an entry; a duplicate is refused. Replies with `pool` and the new `entry` too |
 | `DELETE /api/pool/{id}` | Remove an entry |
 | `POST /api/pool/spin` | Pick a random `entry` (also replies with the `pool` it came from); changes nothing. `409` when the pool is empty |
+| `GET /api/spin-sound` | The players' own [spin sound](#spin-sound) (`audio/mpeg`); `404` when there is none |
 | `POST /api/session/retry` | Try to open the data file again (after another copy closed) |
 | `POST /api/session/start-over` | `{"confirm": true}`: after a corrupt data file, start empty |
 | `POST /api/quit` | Stop the server (only when started by the launcher) |
@@ -344,7 +367,8 @@ program (it starts it without a console on a temporary data file, checks the
 page, static files, the bundled history, ranking and pool, saving, a second launch,
 Quit and the lock), then packs it
 as `dist/RoyalRumble-<version>-<os>-<arch>.zip` (Windows) or `.tar.gz`
-(Linux). `--no-test` skips the smoke test.
+(Linux). `--no-test` skips the smoke test. It stops if an MP3 got into
+the build: the [spin sound](#spin-sound) is never shipped.
 
 GitHub Actions (`.github/workflows/build.yml`) runs the tests, then builds and
 smoke tests on Windows and Linux for pull requests that touch the app.

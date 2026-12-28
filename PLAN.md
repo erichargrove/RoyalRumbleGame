@@ -239,3 +239,33 @@ Sound, spin history, weighted odds, per-player pools, pools beyond Royal Rumbles
 - **Entrant counts** (at Eric's request): every pool entry shows and starts with its event's own count, also when added by hand: 20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble, 30 for the rest. An entry stored with `entrants: null` gets it from the table in `game.py`. The count can still be changed in Setup, as before.
 - **Removing an entry** asks first, like the ranking.
 - **`last_event`** is gone from `/api/state`: it only fed the "Same as last" shortcut of the typed form.
+
+## Spin sound (added 2026-12-28, built for 0.3.1)
+
+Eric wants a sound when the wheel or slot machine spins. This reverses the 0.3.0 "no sound" decision for the picker only.
+
+### Decisions
+- **The file is Eric's own and is never committed or bundled.** It is Eric's own MP3, kept outside the repo, which is public. The app plays a file the user drops in a `sounds/` folder next to the data file, named `spin.mp3`. `sounds/` is git-ignored and not in PyInstaller builds or releases.
+- **No file means no sound, no error.** The page asks `GET /api/spin-sound` (404 if the file is missing, otherwise streams it with `audio/mpeg`). If it is 404 the speaker button is hidden.
+- **Playback:** starts when a spin starts (wheel or slot machine). The clip is about 7.2 s and the spin is 7 s, so they line up; do not stretch or cut either. **Spin again** stops the old clip and restarts from the beginning (no overlapping). With `prefers-reduced-motion` there is no spin, so no sound. Browsers block audio before the first click; the spin button click counts, so this is fine.
+- **Control:** one speaker/mute toggle near the picker. The choice is remembered in the browser (localStorage), default unmuted. No volume slider.
+- **Spin stops early or the tab is hidden:** pause the clip when the page is left (switching tabs or reloading) and when a new spin begins.
+- **Version:** bump to **0.3.1**. README gets a short "Spin sound" section (where to put the file) and PLAN is updated.
+
+### Tests
+- `/api/spin-sound`: 404 without a file, 200 with `audio/mpeg` when `sounds/spin.mp3` exists, path cannot be changed by the client.
+- The page hides the speaker button when the file is missing (UI test or static check as the repo does for other UI).
+- Make sure `sounds/` is in `.gitignore` and not in the PyInstaller spec or the smoke test.
+
+### Out of scope
+Bundled sound, volume slider, sound on other screens (confetti, results), choosing a different file in the UI.
+
+### Where the file goes (confirmed 2026-12-28)
+The name is fixed: exactly `spin.mp3` (Eric chose this over "any mp3 in the folder"; a differently named file is ignored). The `sounds/` folder sits next to the data file, so the downloaded app and a source run share it: Linux `~/.local/share/royalrumble/sounds/spin.mp3` (or under `$XDG_DATA_HOME`), Windows `%APPDATA%\RoyalRumbleGame\sounds\spin.mp3`, or next to the file named by `ROYALRUMBLE_DATA_FILE`. It lives outside the app, so updates keep it. The page checks for it on load, so after adding it reload the page. The README must spell these paths out.
+
+### Decisions made while building
+- **The clip is loaded into memory when the page loads**, so it starts together with the spin. A file the browser can't play counts as no file (no button).
+- **Muting only silences the clip**, so unmuting during a spin is still in step with it.
+- **"Leaving the page"** means another browser tab, a minimised window, a reload or closing it; the clip then stays off for the rest of that spin. The app's own tabs (History, Ranking) don't stop it, as the spin goes on there too. Quitting stops it.
+- **An unreadable `spin.mp3`**, or a folder with that name, is a 404 like a missing one.
+- **`packaging/build.py` stops** if an MP3 ends up in the built program.
