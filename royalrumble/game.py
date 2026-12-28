@@ -22,6 +22,9 @@ MAX_ENTRANTS = 60
 DEFAULT_ENTRANTS = 30
 NUMBERS_PER_PLAYER = 5
 FINAL_FOUR_SIZE = 4
+# The events (as name_key) that didn't have the default number of entrants.
+EVENT_ENTRANTS = {"royal rumble 1988": 20, "royal rumble 2011": 40,
+                  "greatest royal rumble": 50}
 
 MAX_PLAYER_NAME = 30
 MAX_WRESTLER_NAME = 60
@@ -38,9 +41,11 @@ RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner"
 TOP_KEYS = {"version", "players", "rumbles"}
 # Optional top-level keys. A data file without "ranking" has never had a
 # ranking, so the bundled one is added (see history.seed_ranking); an empty
-# list is a ranking that was cleared and stays empty.
-OPTIONAL_TOP_KEYS = {"ranking", "ranking_next_id"}
+# list is a ranking that was cleared and stays empty. "pool" (the Rumbles the
+# picker draws from) works the same way.
+OPTIONAL_TOP_KEYS = {"ranking", "ranking_next_id", "pool", "pool_next_id"}
 RANKING_KEYS = {"id", "event", "label", "rumble_id"}
+POOL_KEYS = {"id", "event", "label", "entrants"}
 MOVE_DIRECTIONS = ("up", "down")
 
 
@@ -54,6 +59,12 @@ class NotFoundError(GameError):
     """No such Rumble or wrestler."""
 
     status_code = 404
+
+
+class EmptyPoolError(GameError):
+    """There is nothing to spin for."""
+
+    status_code = 409
 
 
 # -------------------------------------------------------------------- names
@@ -115,8 +126,19 @@ def name_key(name):
 
 
 def rank_key(event, label):
-    """Event+label pairs that differ only in case are one ranking entry."""
+    """Event+label pairs that differ only in case are one ranking entry
+    (and one pool entry)."""
     return (name_key(event), name_key(label))
+
+
+def usual_entrants(event):
+    """How many entrants an event had: 30, but for a few."""
+    return EVENT_ENTRANTS.get(name_key(event), DEFAULT_ENTRANTS)
+
+
+def full_name(e):
+    """An entry's event and label, for messages."""
+    return f"{e['event']} ({e['label']})" if e["label"] else e["event"]
 
 
 # ------------------------------------------------------------------ dealing
@@ -302,6 +324,48 @@ def check_ranking(data):
                  "ranking_next_id must be more than every ranking id")
 
 
+def check_pool(data):
+    """Raise DataFileError unless the optional pool section is valid."""
+    if "pool_next_id" in data:
+        _require("pool" in data, "pool_next_id is set but no pool")
+    if "pool" not in data:
+        return
+    pool = data["pool"]
+    _require(isinstance(pool, list), "pool must be a list")
+    ids, keys = set(), set()
+    for i, e in enumerate(pool):
+        what = f"pool entry #{i + 1}"
+        _check_keys(e, POOL_KEYS, what)
+        _require(_is_int(e["id"]) and e["id"] >= 1, f"{what}: bad id")
+        _require(e["id"] not in ids, f"pool id {e['id']} is used twice")
+        ids.add(e["id"])
+        _check_text(e["event"], MAX_EVENT, f"{what}: event", allow_empty=False)
+        _check_text(e["label"], MAX_LABEL, f"{what}: label")
+        _require(e["event"] == e["event"].strip()
+                 and e["label"] == e["label"].strip(),
+                 f"{what}: event and label must be trimmed")
+        key = rank_key(e["event"], e["label"])
+        _require(key not in keys,
+                 f"{what}: {e['event']!r} {e['label']!r} is in the pool twice")
+        keys.add(key)
+        _require(e["entrants"] is None or (
+            _is_int(e["entrants"])
+            and MIN_ENTRANTS <= e["entrants"] <= MAX_ENTRANTS),
+            f"{what}: entrants must be null or from {MIN_ENTRANTS} to "
+            f"{MAX_ENTRANTS}")
+    if "pool_next_id" in data:
+        next_id = data["pool_next_id"]
+        _require(_is_int(next_id) and next_id > max(ids, default=0),
+                 "pool_next_id must be more than every pool id")
+
+
+def pool_rows(data):
+    """The pool as shown and exported: every entry with its entrant count
+    (stored as null when it is the event's usual one)."""
+    return [{**e, "entrants": e["entrants"] or usual_entrants(e["event"])}
+            for e in data.get("pool", [])]
+
+
 def validate_data(data):
     """The loaded JSON if it is a valid data file, else DataFileError.
     Data from an older version is upgraded first (``upgrade_data``)."""
@@ -331,6 +395,7 @@ def validate_data(data):
              "More than one Rumble is unfinished")
     _require(players or not rumbles, "Rumbles exist but no players are set")
     check_ranking(data)
+    check_pool(data)
     return data
 
 
@@ -373,6 +438,30 @@ def relink_ranking(data):
             linked.add(match["id"])
 
 
+def drop_from_pool(data, keys):
+    """Remove the pool entries with these ``rank_key``s: they have been
+    watched. No id is ever used again, even when it was the highest."""
+    pool = data.get("pool")
+    if not pool:
+        return
+    data.setdefault("pool_next_id", max(e["id"] for e in pool) + 1)
+    data["pool"] = [e for e in pool
+                    if rank_key(e["event"], e["label"]) not in keys]
+
+
+def newly_ranked(before, after):
+    """The ``rank_key``s a change ranked: entries added or renamed, and
+    entries that got linked to another Rumble."""
+    old = {rank_key(e["event"], e["label"]): e["rumble_id"]
+           for e in before.get("ranking", [])}
+    keys = set()
+    for e in after.get("ranking", []):
+        key = rank_key(e["event"], e["label"])
+        if key not in old or e["rumble_id"] not in (None, old[key]):
+            keys.add(key)
+    return keys
+
+
 def ranking_rows(data):
     """The ranking as shown and exported, best first: each entry with its
     ``position`` and, for a linked Rumble, what is read from it (status,
@@ -406,6 +495,9 @@ class Game:
         self.rng = rng or random.Random()
         self.store = JsonStore(data_file or default_data_file(),
                                validate_data, empty_data, lock=lock)
+        # Called after starting over, before the first save; returns whether
+        # it changed (and so saved) anything. See history.open_game.
+        self.on_start_over = None
 
     # ---------------------------------------------------------- plumbing
 
@@ -452,6 +544,9 @@ class Game:
         work = copy.deepcopy(self.store.data)
         result = fn(work)
         relink_ranking(work)
+        # However it got ranked, a Rumble leaves the pool. Only what this
+        # change ranked: one put back in the pool by hand later stays there.
+        drop_from_pool(work, newly_ranked(self.store.data, work))
         validate_data(work)  # Never keep data the loader would refuse.
         self.store.data = work
         return result, self.store.save()
@@ -459,6 +554,8 @@ class Game:
     def start_over(self):
         """After a failed load: drop it and start with an empty file."""
         self.store.start_over()
+        if self.on_start_over is not None and self.on_start_over():
+            return self.store.last_save_error is None
         return self.store.save()
 
     # ------------------------------------------------------------ reads
@@ -612,10 +709,14 @@ class Game:
         return self._change(apply)
 
     def finish(self, rumble_id):
+        """Finish a live Rumble. It has been watched now, so its entry (same
+        event and label) leaves the pool in the same save; reopening it
+        doesn't put the entry back."""
         def apply(data):
             r = self._find(data, rumble_id)
             self._in_status(r, "live", action="finish it")
             r["status"] = "finished"
+            drop_from_pool(data, {rank_key(r["event"], r["label"])})
             return r
         return self._change(apply)
 
@@ -760,10 +861,8 @@ class Game:
         for e in ranking:
             if e["rumble_id"] != r["id"] and rank_key(e["event"],
                                                       e["label"]) == key:
-                name = f"{e['event']} ({e['label']})" if e["label"] \
-                    else e["event"]
                 raise GameError(
-                    f"The ranking already has {name} at #"
+                    f"The ranking already has {full_name(e)} at #"
                     f"{ranking.index(e) + 1}, and this Rumble is ranked "
                     f"too. Remove one of them from the ranking first.")
 
@@ -818,9 +917,8 @@ class Game:
             key = rank_key(new_event, new_label)
             for i, e in enumerate(ranking):
                 if rank_key(e["event"], e["label"]) == key:
-                    name = f"{e['event']} ({e['label']})" if e["label"] \
-                        else e["event"]
-                    raise GameError(f"{name} is already ranked, at #{i + 1}.")
+                    raise GameError(f"{full_name(e)} is already ranked, at "
+                                    f"#{i + 1}.")
             pos = len(ranking) + 1 if position is None else position
             self._check_position(pos, len(ranking) + 1)
             next_id = data.get("ranking_next_id",
@@ -885,4 +983,81 @@ class Game:
                  "rumble_id": None} for i, e in enumerate(entries)]
             data["ranking_next_id"] = len(entries) + 1
             return len(entries)
+        return self._change(apply)[0]
+
+    # ------------------------------------------------------------- pool
+
+    def pool(self):
+        """The Rumbles still to watch, which the picker draws from."""
+        return pool_rows(self.data)
+
+    @staticmethod
+    def _keep_next_pool_id(data):
+        """Before removing entries: an id is never used again, even when it
+        was the highest."""
+        data.setdefault("pool_next_id", max(
+            (e["id"] for e in data["pool"]), default=0) + 1)
+
+    def spin_pool(self):
+        """One entry of the pool, each equally likely. Changes nothing."""
+        pool = self.pool()
+        if not pool:
+            raise EmptyPoolError("The pool is empty. Add a Rumble to it "
+                                 "first.")
+        return self.rng.choice(pool)
+
+    def add_pool(self, event, label="", entrants=None):
+        """Add a Rumble to the pool. ``entrants`` None means the
+        event's usual count. Returns ``(entry, saved)``."""
+        event = clean_event(event)
+        label = clean_text(label, "Label", MAX_LABEL)
+        if entrants is None:
+            entrants = usual_entrants(event)
+        else:
+            check_entrants(entrants)
+
+        def apply(data):
+            pool = data.setdefault("pool", [])
+            key = rank_key(event, label)
+            for e in pool:
+                if rank_key(e["event"], e["label"]) == key:
+                    raise GameError(f"{full_name(e)} is already in the pool.")
+            self._keep_next_pool_id(data)
+            entry = {"id": data["pool_next_id"], "event": event,
+                     "label": label, "entrants": entrants}
+            pool.append(entry)
+            data["pool_next_id"] += 1
+            return entry
+        return self._change(apply)
+
+    def remove_pool(self, entry_id):
+        """Take an entry out of the pool. Returns ``(entry, saved)``."""
+        def apply(data):
+            for i, e in enumerate(data.get("pool", [])):
+                if e["id"] == entry_id:
+                    self._keep_next_pool_id(data)
+                    return data["pool"].pop(i)
+            raise NotFoundError(f"There is no pool entry {entry_id}.")
+        return self._change(apply)
+
+    def seed_pool(self, entries):
+        """Give a data file that never had a pool (no ``pool`` key) the
+        bundled one: a list of ``{"event", "label", "entrants"}``. Rumbles
+        the players already finished or ranked are left out: they have been
+        watched. A pool that exists, even an empty one, is never touched.
+        Returns how many entries were added."""
+        if self.blocked() or "pool" in self.data:
+            return 0
+
+        def apply(data):
+            seen = {rank_key(r["event"], r["label"]) for r in data["rumbles"]
+                    if r["status"] == "finished"}
+            seen |= {rank_key(e["event"], e["label"])
+                     for e in data.get("ranking", [])}
+            data["pool"] = [
+                {"id": i + 1, "event": e["event"], "label": e["label"],
+                 "entrants": e["entrants"]} for i, e in enumerate(entries)
+                if rank_key(e["event"], e["label"]) not in seen]
+            data["pool_next_id"] = len(entries) + 1
+            return len(data["pool"])
         return self._change(apply)[0]

@@ -82,7 +82,7 @@ Each Rumble is labeled with the event being watched ("Royal Rumble 1997"), so hi
 
 ## Screens
 
-1. **Home**: start a new Rumble (event name, required; entrant count; optional label), continue the live one, link to history. First run asks for the two player names.
+1. **Home**: start a new Rumble (since 0.3.0 by spinning for it, see "Next Rumble picker"), continue the live one, link to history. First run asks for the two player names.
 2. **Setup**: shows each player's 5 dealt numbers, with a "Re-deal" button. "Start Rumble" locks the numbers.
 3. **Live**: shows the event name (editable) and label, then two player panels side by side with a running total each. Each wrestler card shows its number, name field, non-roster checkbox, the two plus buttons with minus buttons and counts, final-four and winner checkboxes, and its points. Layout is designed for a desktop browser window; large, easy-to-click buttons.
 4. **History**: all-time totals, then past Rumbles grouped by event name, which is the main identifier: each event shows each player's score for that event, and each of its Rumbles (by label) with its scores; open one to see its final card (read-only unless "reopen" is pressed). The event name and label can be corrected there.
@@ -190,3 +190,52 @@ Separate per-player rankings, ranking from History, notes, event dates, ranking 
 - **Drag and drop** (added at Eric's request after he tried 0.2.0, so it is no longer out of scope): drag a row on the Ranking tab and drop it in the gap where it belongs. A line shows the gap; the drop sends one move with the new `position`, and a drop that changes nothing sends nothing. The arrows stay. Mouse only (desktop app); not offered while a Rumble is being placed or a removal is being confirmed.
 - **The JSON export** leaves out a reopened (live) Rumble's result (`rumble` is null; the link stays), like the rest of the export, which only has finished Rumbles.
 - **Placing** defaults to the last position, with Top and Bottom shortcuts; a dashed row shows where the Rumble will go and the rows below show their new numbers. At Eric's request the dashed row can be dragged among the ranked rows (same drop line); the Position box and "Place at #N" follow the drag, nothing is saved until "Place at #N", and Cancel discards. The other rows can't be dragged while placing.
+
+## Next Rumble picker (added 2026-12-28, built for 0.3.0)
+
+Eric and Adam currently spin a wheel on another website to choose the next Rumble. This builds it into the game.
+
+### Decisions
+- **Two pickers, one switch:** a **Wheel** and a **Slot machine**, with a switch on the page (remember the last choice in the browser). Both draw from the same pool and give the same result. Spin is about 5 seconds, uniform random chosen by the server-side or JS random draw *before* the animation starts, so the animation only reveals it. No sound. With `prefers-reduced-motion` the result shows instantly with no animation.
+- **Where (updated 2026-12-28):** the picker **replaces the typed event/label step on Home**. Starting a Rumble now means spinning, confirming the pick, then the usual entrants and number draw with the event and label already set. There is **no typed event form** and **no separate tab**: every Rumble they still want to watch is in the pool, and the ones not in it were already watched elsewhere. The event name is still required per Rumble (it comes from the pool entry). Pool management is a collapsible "Manage pool" list under the picker on Home (add by typing event + label, remove by hand), which is also how a missing Rumble gets started if ever needed. The ranking tab's typed entries are unchanged.
+- **Pool:** a list of events (event + optional label), bundled with the app and seeded **once**, only when the data file has no `pool` key at all (an empty pool stays empty; later releases never change Eric's list). Same approach as the bundled ranking. Add by typing event + label (each pair once, case-insensitive) and remove by hand.
+- **Auto-removal:** when a Rumble with the same event + label is **finished** in the app, its pool entry is removed. Matching is case-insensitive. The same happens whenever a Rumble is **ranked** (added at Eric's request), matched the same way: typed on the Ranking tab, from **Rank this Rumble**, or by automatic linking. Reopening, discarding or removing it from the ranking does not put it back (can be re-added by hand).
+- **Result:** shows the pick large, with **Start this Rumble** (goes straight to the entrants and number draw with event, label and entrant count already set; the Greatest Royal Rumble uses 50, the rest the default 30) and **Spin again**. Spinning again does not remove the earlier pick from the pool. Spins are not saved, no log.
+- **Empty pool:** Home says so and shows the add box, so a Rumble can still be started by adding it to the pool first.
+
+### Bundled pool (38)
+Parsed from Eric's file (`rumble.txt`). Fix "Woman's" to "Women's". Split into event + label:
+- Labelled (Men's/Women's), 2018 onward: 2026 Men's and Women's, 2025 Women's, 2024 Men's, 2023 Men's, 2022 Men's, 2021 Men's and Women's, 2020 Men's and Women's, 2019 Men's and Women's, 2018 Men's and Women's (event "Royal Rumble <year>").
+- No label: 1988, 1989, 1991, 1993, 1994, 1995, 1996, 1998, 2000 to 2003 and 2005 to 2015 (2004 is already ranked), each as "Royal Rumble <year>".
+- **Greatest Royal Rumble:** event "Greatest Royal Rumble", no label, entrants prefill 50.
+- Not included on purpose (watched elsewhere or skipped): 1999, 2016, 2017, 2022 Women's, 2023 Women's. Also already in History/Ranking and not in the pool: 1990, 1992, 1997, 2004, 2024 Women's, 2025 Men's.
+- The builder must check the final count is 38 and that no pool entry duplicates a ranked or finished Rumble.
+- Where the file has a year with no men/women split before 2018, label is empty. Never use "Woman's" anywhere.
+
+### Data model
+Add to the data file: `"pool": [{"id": 1, "event": "Royal Rumble 2018", "label": "Men's", "entrants": null|int}]`. `id` is a stable counter. `entrants` is only set for the Greatest Royal Rumble (50). Bundled list lives in `royalrumble/data/pool.json`.
+
+### API
+- `GET /api/pool`, `POST /api/pool` (event, optional label, optional entrants; reject duplicates), `DELETE /api/pool/{id}`, `POST /api/pool/spin` (returns a uniformly random entry or 409 when empty; does not change the pool).
+- Finishing a Rumble removes the matching pool entry in the same save.
+- Pool is part of the data file and `/api/export.json`. No CSV for it.
+
+### Tests and shipping
+- Tests: seeding once (no key vs empty list), duplicate rejection, spin uniformity over many draws, empty pool 409, auto-removal on finish with label and case matching, reopen/discard leave it alone, Greatest prefills 50, data file round trip and export.
+- README and PLAN updated, version bump to **0.3.0**, one PR, release as the last features. Eric tests on temp data before the PR is opened.
+
+### Out of scope
+Sound, spin history, weighted odds, per-player pools, pools beyond Royal Rumbles, a drumroll style (can be added later as a third picker).
+
+### Decisions made while building
+- **The draw is made by the server** (`POST /api/pool/spin`), before the animation starts. The reply includes the pool it was drawn from, so the page animates exactly that list.
+- **The wheel's pointer is on the right**, where the winning name reads level. Slices show short names ("2018 Men's"); the confirm screen shows the full event. The slot machine is one wide reel showing the full event name and its label (at Eric's request; three reels showing the same name looked odd). The winner is marked for a moment (0.9 s) after the spin, then the confirm screen shows.
+- **Weight** (at Eric's request): both pickers build up speed over the first 0.75 seconds, then run down to a slow stop, rather than starting at full speed. A spin takes 7 seconds instead of 5: the last few names creep past, so the pick isn't obvious early, and the wheel sometimes stops close to an edge.
+- **While spinning**, the picker switch and adding to or removing from the pool wait. Going to another tab and back doesn't disturb a spin or a pick.
+- **Seeding leaves out Rumbles already finished or ranked** in that data file (case-insensitive), so nothing already watched is in the pool.
+- **After starting over** from a data file that couldn't be loaded, the pool is added straight away, as it is the only way to start a Rumble.
+- **`pool_next_id`** is kept next to `pool`, like `ranking_next_id`, so ids are never reused. The data file version stays 1; a file with a pool can't be opened by 0.2.x or older.
+- **Ranking removes from the pool** only what a change newly ranks (an entry added or renamed, or linked to a Rumble), in the same save. So a ranked Rumble can still be added to the pool by hand to watch it again, and it stays there while the ranking is reordered. Ranking replies include the pool, so the page is up to date without a reload.
+- **Entrant counts** (at Eric's request): every pool entry shows and starts with its event's own count, also when added by hand: 20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble, 30 for the rest. An entry stored with `entrants: null` gets it from the table in `game.py`. The count can still be changed in Setup, as before.
+- **Removing an entry** asks first, like the ranking.
+- **`last_event`** is gone from `/api/state`: it only fed the "Same as last" shortcut of the typed form.

@@ -1,5 +1,5 @@
-// Royal Rumble Game web UI. Screens: first run (player names), Home (new
-// Rumble), Setup (dealt numbers), Live (scoring), History and Ranking. All rules and
+// Royal Rumble Game web UI. Screens: first run (player names), Home (the
+// next Rumble picker), Setup (dealt numbers), Live (scoring), History and Ranking. All rules and
 // all scoring live in the Python backend; this file only renders the state
 // it returns and sends what the players click.
 
@@ -17,6 +17,13 @@ const THEMES = [
   ["tokyo-night-day", "Tokyo Night Day"],
 ];
 const THEME_KEY = "royalrumble.theme";
+const PICKER_KEY = "royalrumble.picker";
+const PICKERS = [["wheel", "🎡 Wheel"], ["slot", "🎰 Slot machine"]];
+const SPIN_MS = 7000;                     // how long a spin takes
+const SPIN_UP_MS = 750;                   // the part of it spent getting up to speed
+const LANDED_MS = 900;                    // then the winner shows before the confirm screen
+const REEL_ROWS = 90;                     // how many rows the slot machine rolls
+const REEL_ROW_PX = 72;                   // height of .reel-row in style.css
 const NAME_SAVE_DELAY = 900; // ms after the last keystroke a name is saved
 const LABEL_IDEAS = ["Men's", "Women's"];
 
@@ -37,6 +44,14 @@ function h(tag, attrs = {}, ...children) {
     if (c == null || c === false) continue;
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
+  return el;
+}
+
+/** h() for SVG elements; attributes only. */
+function svg(tag, attrs = {}, ...children) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children.flat());
   return el;
 }
 
@@ -91,10 +106,18 @@ const ui = {
   names: {},                    // "player:number" -> wrestler name being typed
   nameTimers: {},
   playerDraft: null,            // [a, b] while the player names form is open
-  newRumble: { event: "", entrants: null, label: "" },
+  pool: null,                   // last pool from the server (the Rumbles still to watch)
+  poolStale: true,
+  poolOpen: false,              // whether "Manage pool" is unfolded
+  poolAdd: { event: "", label: "" },  // its add form
+  picker: "wheel",              // wheel | slot (remembered in the browser)
+  spin: null,                   // the spin going on: {waiting: true}, then see spinPool()
+  pick: null,                   // the pool entry it picked, waiting for a yes
+  wheelAngle: 0,                // where the wheel stopped, in degrees
+  reel: null,                   // the three rows the slot machine stopped on
   setupEntrants: null,          // entrant count typed on the Setup screen
   meta: {},                     // "id:event" / "id:label" -> text being typed
-  confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish" | "remove:{id}"
+  confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish" | "remove:{id}" | "pool:{id}"
   celebrate: null,              // id of the Rumble just finished (result card)
   celebrateSaved: true,         // whether finishing it was saved
   dismissed: new Set(),
@@ -145,6 +168,7 @@ function setState(state) {
   S = state;
   ui.historyStale = true;
   ui.rankingStale = true;
+  ui.poolStale = true;
   const r = S.current;
   // A discard or reopen question belongs to one Rumble in one state;
   // don't carry it over to the next Rumble.
@@ -199,6 +223,7 @@ function readHash() {
   }
   ui.historyOpen = open;
   if (ui.tab === "history") ui.historyStale = true;
+  if (ui.tab === "rumble") ui.poolStale = true;
 }
 
 function go(hash) {
@@ -403,61 +428,297 @@ function renderFirstRun() {
     playersForm("Save players"));
 }
 
+// ------------------------------------------------------- next Rumble picker
+
+// The server draws the pick before anything moves; the wheel and the slot
+// machine only reveal it. An animation is a plain description in ui.spin
+// (where it starts, where it ends, when it began), so any frame, or a
+// re-render in the middle, can work out where everything is right now.
+
+const reducedMotion = () => !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Short enough for a slice of the wheel: "2018 Men's". */
+function shortName(e, max = 26) {
+  const name = `${e.event.replace(/^royal rumble\s+(?=\S)/i, "")} ${e.label}`.trim();
+  const chars = [...name];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : name;
+}
+
+function setPool(pool) {
+  ui.pool = pool;
+  ui.poolStale = false;
+  if (ui.pick && !pool.some((e) => e.id === ui.pick.id)) ui.pick = null;
+}
+
+async function loadPool() {
+  ui.poolStale = false;
+  try {
+    setPool((await api("GET", "/api/pool")).pool);
+  } catch (e) {
+    flash(e.message, "error");
+  }
+  render();
+}
+
+/** A pool change; the reply carries the new list. */
+function poolAct(method, url, json, okText) {
+  return act(method, url, json, okText).then((out) => {
+    if (out && out.pool) { setPool(out.pool); render(); }
+    return out;
+  });
+}
+
+function setPicker(kind) {
+  ui.picker = kind;
+  try { localStorage.setItem(PICKER_KEY, kind); } catch { /* ignore */ }
+  render();
+}
+
+async function spinPool() {
+  if (ui.spin) return;
+  ui.spin = { waiting: true };
+  ui.pick = null;
+  ui.confirm = null;
+  render();
+  const out = await act("POST", "/api/pool/spin");
+  if (!out) { ui.spin = null; render(); return; }
+  setPool(out.pool);
+  const s = { kind: ui.picker, entry: out.entry, pool: out.pool, start: performance.now(), landed: false };
+  if (s.kind === "wheel") planWheel(s); else planReel(s);
+  if (reducedMotion()) {
+    settle(s);
+    ui.spin = null;
+    ui.pick = s.entry;
+    render();
+    return;
+  }
+  ui.spin = s;
+  render();
+  requestAnimationFrame(spinFrame);
+}
+
+/** Leave the wheel or the reel where the spin ended. */
+function settle(s) {
+  if (s.kind === "wheel") ui.wheelAngle = s.to % 360;
+  else ui.reel = s.strip.slice(0, 3);
+}
+
+function spinFrame() {
+  const s = ui.spin;
+  if (!s || s.waiting || ui.stopped) return;
+  const t = performance.now() - s.start;
+  if (t >= SPIN_MS + LANDED_MS) {
+    ui.spin = null;
+    // Unless it was ranked (so left the pool) on another tab meanwhile.
+    ui.pick = ui.pool.some((e) => e.id === s.entry.id) ? s.entry : null;
+    render();
+    return;
+  }
+  const rotor = document.querySelector(".wheel-rotor");
+  if (rotor && s.kind === "wheel") rotor.style.transform = `rotate(${wheelAngleAt(s, t)}deg)`;
+  const strip = document.querySelector(".reel-strip");
+  if (strip && s.kind === "slot") strip.style.transform = `translateY(${reelOffsetAt(s, t)}px)`;
+  if (t >= SPIN_MS && !s.landed) {
+    s.landed = true;
+    settle(s);
+    render();                                   // marks the winner
+  }
+  requestAnimationFrame(spinFrame);
+}
+
+// How a spin runs down from full speed: the distance covered at a share u of
+// the time left. The speed falls fast at first, as (1 - u²)⁶, but a part of
+// it (CREEP) lasts to the end as 1 - u, so the last few names creep past and
+// keep you guessing. The reel's names are taller than the wheel's slices, so
+// it needs more of it.
+const CREEP = { wheel: 0.1, slot: 0.2 };
+const coast = (u, creep) => creep * (u - u ** 2 / 2) + (1 - creep)
+  * (u - 2 * u ** 3 + 3 * u ** 5 - (20 * u ** 7) / 7 + (5 * u ** 9) / 3 - (6 * u ** 11) / 11 + u ** 13 / 13);
+
+/** How far spin s is (0 to 1) after t ms. It moves like something heavy:
+ *  the speed builds up from nothing during SPIN_UP_MS (as sin², so the push
+ *  is smooth too), then it coasts. This is the area under that speed. */
+function spinEase(s, t) {
+  const a = SPIN_UP_MS / SPIN_MS;
+  const up = (y) => y / 2 - (a / (2 * Math.PI)) * Math.sin((Math.PI * y) / a);
+  const down = (u) => (1 - a) * coast(u, CREEP[s.kind]);
+  const x = Math.min(1, Math.max(0, t / SPIN_MS));
+  return (x < a ? up(x) : up(a) + down((x - a) / (1 - a))) / (up(a) + down(1));
+}
+
+// The pointer is on the right, where the winning name reads level. Slice i
+// is centred (i + 0.5) slices clockwise from there.
+function planWheel(s) {
+  const slice = 360 / s.pool.length;
+  const i = s.pool.findIndex((e) => e.id === s.entry.id);
+  // Stop anywhere in the slice, even close to its edge.
+  const target = -(i + 0.5 + (Math.random() - 0.5) * 0.86) * slice;
+  s.from = ui.wheelAngle;
+  s.to = s.from + 360 * 4 + ((((target - s.from) % 360) + 360) % 360);
+}
+
+const wheelAngleAt = (s, t) => s.from + (s.to - s.from) * spinEase(s, t);
+
+// The strip starts with the rows it ends on (the pick in the middle of
+// three) and ends with the rows showing now, so it rolls downwards from now
+// to then.
+function planReel(s) {
+  const other = (not) => {
+    const choices = s.pool.filter((e) => e.id !== not.id);
+    return choices.length ? choices[Math.floor(Math.random() * choices.length)] : not;
+  };
+  const strip = [other(s.entry), s.entry];
+  while (strip.length < REEL_ROWS) strip.push(other(strip[strip.length - 1]));
+  s.strip = [...strip, ...idleReel(s.pool)];
+}
+
+function reelOffsetAt(s, t) {
+  return -(s.strip.length - 3) * REEL_ROW_PX * (1 - spinEase(s, t));
+}
+
+function idleReel(pool) {
+  const known = new Set(pool.map((e) => e.id));
+  if (!ui.reel || !ui.reel.every((e) => known.has(e.id))) ui.reel = [0, 1, 2].map((k) => pool[k % pool.length]);
+  return ui.reel;
+}
+
+function renderWheel(pool, s) {
+  const n = pool.length;
+  const R = 290;
+  const point = (turn, r) => {
+    const a = turn * 2 * Math.PI;
+    return `${(r * Math.cos(a)).toFixed(2)} ${(r * Math.sin(a)).toFixed(2)}`;
+  };
+  const size = Math.min(15, ((2 * Math.PI * 230) / n) * 0.62);
+  const slices = pool.map((e, i) => {
+    // Four colours in turn; the last slice must not match the first.
+    const colour = i === n - 1 && i > 0 && i % 4 === 0 ? 2 : i % 4;
+    const won = s && s.landed && e.id === s.entry.id;
+    return svg("g", { class: `slice c${colour}${won ? " won" : ""}` },
+      n === 1 ? svg("circle", { r: R })
+        : svg("path", { d: `M0 0L${point(i / n, R)}A${R} ${R} 0 0 1 ${point((i + 1) / n, R)}Z` }),
+      svg("text", { x: R - 14, y: 0, "font-size": size.toFixed(1), transform: `rotate(${((i + 0.5) * 360) / n})` }, shortName(e)));
+  });
+  const angle = s ? wheelAngleAt(s, performance.now() - s.start) : ui.wheelAngle;
+  return h("div", { class: "wheel", "aria-hidden": "true" },
+    h("div", { class: "wheel-rotor", style: `transform: rotate(${angle}deg)` },
+      svg("svg", { viewBox: "-300 -300 600 600" }, slices, svg("circle", { class: "rim", r: R }))),
+    h("div", { class: "wheel-hub" }, "👑"),
+    h("div", { class: "wheel-pointer" }));
+}
+
+function renderSlot(pool, s) {
+  const strip = s ? s.strip : idleReel(pool);
+  const offset = s ? reelOffsetAt(s, performance.now() - s.start) : 0;
+  return h("div", { class: `slot${s && s.landed ? " landed" : ""}`, "aria-hidden": "true" },
+    h("div", { class: "reel" },
+      h("div", { class: "reel-strip", style: `transform: translateY(${offset}px)` },
+        strip.map((e) => h("div", { class: "reel-row" },
+          h("span", { class: "reel-event" }, e.event),
+          e.label ? h("span", { class: "label-tag" }, e.label) : null)))),
+    h("div", { class: "payline" }));
+}
+
+/** The pick, waiting for a yes: start it, or spin again. */
+function renderPick(e) {
+  const start = async () => {
+    if (ui.pick !== e) return;                  // a second click while it is sent
+    ui.pick = null;
+    const out = await act("POST", "/api/rumbles",
+      { event: e.event, label: e.label, entrants: e.entrants }, "Numbers dealt!");
+    if (!out) { ui.pick = e; render(); }
+  };
+  return h("div", { class: "pick", role: "status" },
+    h("div", { class: "result-event" }, "Your next Rumble"),
+    h("h2", { class: "pick-title" }, e.event),
+    e.label ? h("div", { class: "label-tag pick-label" }, e.label) : null,
+    h("p", { class: "muted" }, `${e.entrants} entrants`),
+    h("div", { class: "pick-actions" },
+      h("button", { class: "btn primary big", type: "button", "data-key": "pick-start", onclick: start }, "🤼 Start this Rumble"),
+      h("button", { class: "btn big", type: "button", "data-key": "pick-again", onclick: spinPool }, "🔁 Spin again")));
+}
+
+function renderPicker() {
+  const s = ui.spin && !ui.spin.waiting ? ui.spin : null;
+  const pool = s ? s.pool : ui.pool;
+  const kind = s ? s.kind : ui.picker;
+  let stage;
+  if (ui.pick) stage = renderPick(ui.pick);
+  else if (!pool.length) {
+    stage = h("div", { class: "pool-empty" },
+      h("div", { class: "hero-icon", "aria-hidden": "true" }, "🏁"),
+      h("h2", { class: "hero-title" }, "The pool is empty"),
+      h("p", { class: "muted" }, "There is no Rumble left to pick. Add one below, then spin for it."));
+  } else {
+    stage = [
+      kind === "wheel" ? renderWheel(pool, s) : renderSlot(pool, s),
+      h("div", { class: "spin-row" },
+        h("button", { class: "btn primary big", type: "button", "data-key": "spin", disabled: !!ui.spin, onclick: spinPool },
+          ui.spin ? "Spinning…" : "🎲 Spin")),
+    ];
+  }
+  return h("section", { class: "card picker-card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Next Rumble"),
+      h("div", { class: "picker-switch", role: "group", "aria-label": "Picker" },
+        PICKERS.map(([k, name]) => h("button", { type: "button", class: `chip${ui.picker === k ? " on" : ""}`,
+          "aria-pressed": String(ui.picker === k), "data-key": `picker:${k}`, disabled: !!ui.spin,
+          onclick: () => setPicker(k) }, name)))),
+    stage);
+}
+
+function renderManagePool() {
+  const lim = S.limits;
+  const a = ui.poolAdd;
+  const busy = !!ui.spin;                       // the list on the wheel stays as it is
+  const add = async (ev) => {
+    ev.preventDefault();
+    if (!a.event.trim()) { flash("Please enter the event name, e.g. Royal Rumble 1997.", "error"); return; }
+    const out = await poolAct("POST", "/api/pool", { event: a.event.trim(), label: a.label.trim() },
+      (o) => `Added ${entryName(o.entry)} to the pool.`);
+    if (out) { ui.poolAdd = { event: "", label: "" }; render(); }
+  };
+  const row = (e) => h("li", { class: "pool-row", "data-pool": e.id },
+    ui.confirm === `pool:${e.id}`
+      ? h("div", { class: "confirm-inline" },
+        h("span", { class: "confirm-text" }, `Remove ${shortName(e)}?`),
+        h("button", { class: "btn small danger", type: "button", disabled: busy,
+          onclick: () => poolAct("DELETE", `/api/pool/${e.id}`, undefined, `Removed ${entryName(e)} from the pool.`)
+            .then(() => { ui.confirm = null; render(); }) }, "Remove"),
+        h("button", { class: "btn small", type: "button", onclick: () => { ui.confirm = null; render(); } }, "Keep"))
+      : [
+        h("span", { class: "pool-name" }, e.event),
+        e.label ? h("span", { class: "label-tag" }, e.label) : null,
+        h("span", { class: "muted small-text" }, `${e.entrants} entrants`),
+        h("button", { class: "icon-btn", type: "button", disabled: busy, title: "Remove from the pool",
+          "aria-label": `Remove ${entryName(e)} from the pool`,
+          onclick: () => { ui.confirm = `pool:${e.id}`; render(); } }, "✕"),
+      ]);
+  const sorted = [...ui.pool].sort((x, y) => entryName(x).localeCompare(entryName(y), undefined, { numeric: true }));
+  return h("details", { class: "card pool-card", open: ui.poolOpen || !ui.pool.length,
+    ontoggle: (e) => { ui.poolOpen = e.target.open; } },
+  h("summary", {}, h("h2", {}, "Manage pool"), h("span", { class: "count" }, plural(ui.pool.length, "Rumble"))),
+  h("form", { class: "rank-add", onsubmit: add },
+    h("input", { type: "text", class: "event-input", value: a.event, maxlength: lim.max_event, required: true,
+      "data-key": "pool-event", placeholder: "Event, e.g. Royal Rumble 1999", autocomplete: "off",
+      "aria-label": "Event name", oninput: (e) => { a.event = e.target.value; } }),
+    h("input", { type: "text", class: "label-input", value: a.label, maxlength: lim.max_label, "data-key": "pool-label",
+      placeholder: "Label (optional)", autocomplete: "off", "aria-label": "Label",
+      oninput: (e) => { a.label = e.target.value; } }),
+    LABEL_IDEAS.map((l) => h("button", { type: "button", class: `chip${a.label === l ? " on" : ""}`,
+      onclick: () => { a.label = a.label === l ? "" : l; render(); } }, l)),
+    h("button", { class: "btn primary", type: "submit", disabled: busy }, "Add")),
+  h("p", { class: "muted hint" }, "The Rumbles you still want to watch. One leaves the pool by itself when you finish or rank it."),
+  sorted.length ? h("ul", { class: "pool-list" }, sorted.map(row)) : null);
+}
+
 // --------------------------------------------------------------------- home
 
 function renderHome() {
-  const lim = S.limits;
-  const nr = ui.newRumble;
-  if (nr.entrants == null) nr.entrants = String(lim.default_entrants);
-  const create = async (e) => {
-    e.preventDefault();
-    const n = Number(nr.entrants);
-    if (!Number.isInteger(n) || n < lim.min_entrants || n > lim.max_entrants) {
-      flash(`The number of entrants must be a whole number from ${lim.min_entrants} to ${lim.max_entrants}.`, "error");
-      return;
-    }
-    if (!nr.event.trim()) {
-      flash("Please enter the event name, e.g. Royal Rumble 1997.", "error");
-      return;
-    }
-    const out = await act("POST", "/api/rumbles", { event: nr.event.trim(), entrants: n, label: nr.label.trim() }, "Numbers dealt!");
-    if (out) { ui.newRumble = { event: "", entrants: null, label: "" }; render(); }
-  };
+  if (ui.poolStale) loadPool();
   const t = S.totals;
   return [
-    h("section", { class: "card new-rumble" },
-      h("div", { class: "card-head" }, h("h2", {}, "New Rumble")),
-      h("form", { class: "new-form", onsubmit: create },
-        h("div", { class: "field" },
-          h("span", {}, "Event"),
-          h("div", { class: "entrants-row" },
-            h("input", { type: "text", class: "event-input", value: nr.event, maxlength: lim.max_event, required: true,
-              "data-key": "new-event", placeholder: `e.g. Royal Rumble ${new Date().getFullYear()}`, autocomplete: "off",
-              "aria-label": "Event name", oninput: (e) => { nr.event = e.target.value; render(); } }),
-            S.last_event && nr.event.trim() !== S.last_event ? h("button", {
-              type: "button", class: "chip", title: "Same event as the last Rumble (e.g. its other Rumble)",
-              onclick: () => { nr.event = S.last_event; render(); } }, `Same as last: ${S.last_event}`) : null),
-          h("small", { class: "muted" }, "The Royal Rumble you are watching. History and stats are organized by it.")),
-        h("div", { class: "field" },
-          h("span", {}, "Entrants"),
-          h("div", { class: "entrants-row" },
-            h("input", { type: "number", class: "entrants", min: lim.min_entrants, max: lim.max_entrants, step: 1,
-              value: nr.entrants, "data-key": "new-entrants", "aria-label": "Number of entrants",
-              oninput: (e) => { nr.entrants = e.target.value; render(); } }),
-            [20, 30, 40, 50].map((n) => h("button", {
-              type: "button", class: `chip${Number(nr.entrants) === n ? " on" : ""}`,
-              onclick: () => { nr.entrants = String(n); render(); } }, String(n)))),
-          h("small", { class: "muted" }, `Any whole number from ${lim.min_entrants} to ${lim.max_entrants}.`)),
-        h("div", { class: "field" },
-          h("span", {}, "Label (optional)"),
-          h("div", { class: "entrants-row" },
-            h("input", { type: "text", value: nr.label, maxlength: lim.max_label, "data-key": "new-label",
-              placeholder: "e.g. Men's", autocomplete: "off", oninput: (e) => { nr.label = e.target.value; } }),
-            LABEL_IDEAS.map((l) => h("button", {
-              type: "button", class: `chip${nr.label === l ? " on" : ""}`,
-              onclick: () => { nr.label = nr.label === l ? "" : l; render(); } }, l)))),
-        h("div", { class: "row-end" },
-          h("button", { class: "btn primary big", type: "submit" }, "🎲 Deal numbers")))),
+    h("div", { class: "home-main" }, ui.pool ? [renderPicker(), renderManagePool()]
+      : h("section", { class: "card" }, "Loading…")),
     h("section", { class: "card side-card" },
       h("div", { class: "card-head" }, h("h2", {}, "Players"),
         ui.playerDraft ? null : h("button", { class: "btn small ghost", type: "button",
@@ -827,7 +1088,7 @@ function resultCard(r) {
 /** A short burst of confetti in the theme's colours (skipped when the
  *  system asks for reduced motion). */
 function confetti() {
-  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (reducedMotion()) return;
   const layer = h("div", { class: "confetti", "aria-hidden": "true" });
   const colours = ["--p0", "--p1", "--gold", "--good", "--bad"];
   for (let i = 0; i < 90; i++) {
@@ -890,10 +1151,11 @@ function renderHistoryDetail() {
 
 const entryName = (e) => (e.label ? `${e.event} · ${e.label}` : e.event);
 
-/** A ranking change; the reply carries the new list. */
+/** A ranking change; the reply carries the new list, and the pool, which a
+ *  ranked Rumble leaves. */
 function rankingAct(method, url, json, okText) {
   return act(method, url, json, okText).then((out) => {
-    if (out && out.ranking) { ui.ranking = out.ranking; ui.rankingStale = false; render(); }
+    if (out && out.ranking) { ui.ranking = out.ranking; ui.rankingStale = false; setPool(out.pool); render(); }
     return out;
   });
 }
@@ -1266,6 +1528,7 @@ async function quit() {
 
 async function boot() {
   setupThemes();
+  try { if (localStorage.getItem(PICKER_KEY) === "slot") ui.picker = "slot"; } catch { /* storage blocked */ }
   holdRendering();
   readHash();
   window.addEventListener("hashchange", () => {

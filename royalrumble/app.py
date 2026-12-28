@@ -176,15 +176,12 @@ class Session:
 
     def snapshot(self):
         g = self.game
-        players, current, totals, last_event = [], None, None, ""
+        players, current, totals = [], None, None
         ranked = []
         if g is not None:
             players = g.players
             # So the result card shows "Rank this Rumble" or "View ranking".
             ranked = g.ranked_rumbles()
-            if g.rumbles():
-                # Offered on Home, e.g. for the other Rumble of that event.
-                last_event = max(g.rumbles(), key=lambda r: r["id"])["event"]
             r = g.current()
             current = rumble_view(r, players) if r else None
             totals = scoring.all_time_totals(g.rumbles())
@@ -195,7 +192,6 @@ class Session:
             "players": players,
             "current": current,
             "totals": totals,
-            "last_event": last_event,
             "ranked_rumbles": ranked,
             "limits": {
                 "min_entrants": rules.MIN_ENTRANTS,
@@ -262,6 +258,12 @@ class NewRankingEntry(Body):
 class RankingMove(Body):
     position: StrictInt | None = None
     direction: Literal["up", "down"] | None = None
+
+
+class NewPoolEntry(Body):
+    event: StrictStr
+    label: StrictStr = ""
+    entrants: StrictInt | None = None  # default: the usual count
 
 
 class Confirm(Body):
@@ -528,7 +530,9 @@ def create_app(session: Session | None = None, data_file=None,
         with session.lock:
             g = session.require_game()
             entry, saved = call(g)
-            return {**reply(saved), "ranking": g.ranking(), "entry": entry}
+            # Ranking a Rumble takes it out of the pool.
+            return {**reply(saved), "ranking": g.ranking(), "entry": entry,
+                    "pool": g.pool()}
 
     @app.get("/api/ranking")
     def ranking():
@@ -558,6 +562,36 @@ def create_app(session: Session | None = None, data_file=None,
         return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition":
                                  'attachment; filename="royal-rumble-ranking.csv"'})
+
+    # ------------------------------------------------------------ pool
+
+    def pool_reply(call):
+        with session.lock:
+            g = session.require_game()
+            entry, saved = call(g)
+            return {**reply(saved), "pool": g.pool(), "entry": entry}
+
+    @app.get("/api/pool")
+    def pool():
+        with session.lock:
+            return {"pool": session.require_game().pool()}
+
+    @app.post("/api/pool")
+    def add_pool(body: NewPoolEntry):
+        return pool_reply(lambda g: g.add_pool(
+            body.event, body.label, body.entrants))
+
+    @app.delete("/api/pool/{entry_id}")
+    def remove_pool(entry_id: int):
+        return pool_reply(lambda g: g.remove_pool(entry_id))
+
+    @app.post("/api/pool/spin")
+    def spin_pool():
+        """Pick the next Rumble; changes nothing. The pool it was drawn
+        from comes along, so the page animates exactly that list."""
+        with session.lock:
+            g = session.require_game()
+            return {"entry": g.spin_pool(), "pool": g.pool()}
 
     # -------------------------------------------------------- frontend
 
