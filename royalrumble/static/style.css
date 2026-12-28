@@ -54,8 +54,9 @@ p { margin: 4px 0; }
 .tabs[hidden] { display: none; }
 .tab {
   padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
-  text-decoration: none; font-weight: 600; background: var(--surface);
+  text-decoration: none; font-weight: 600; background: var(--surface); white-space: nowrap;
 }
+@media (max-width: 1100px) { .top { column-gap: 16px; } .tab { padding: 8px 12px; } }
 .tab:hover { color: var(--text); border-color: var(--accent); }
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tab.active { color: var(--bg); border-color: transparent;
@@ -140,6 +141,7 @@ input:disabled { opacity: .5; }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 16px 18px 18px; min-width: 0;
 }
+.card > p:last-child { margin-bottom: 0; }
 .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .card-head h2 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); flex: 1; }
 .count { font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 1px 9px; }
@@ -241,13 +243,15 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .p1 .w-number { color: var(--p1); }
 input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; background: var(--surface); }
 .w-name.ro { flex: 1; font-size: 17px; font-weight: 600; padding: 8px 2px; }
-.w-points { min-width: 70px; text-align: right; cursor: help; align-self: center; white-space: nowrap; }
+.w-points { min-width: 70px; text-align: right; cursor: help; white-space: nowrap; }
+/* As tall as the buttons, so the points are level with the counts. */
+.w-bottom:has(.btn) .w-points { line-height: 44px; }
 .w-points-num { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
 /* The two counters, and the points in a column of their own on the right, so
    they never wrap. Only the card's width picks the layout, never the length of
    a name, so both players' cards always match; a name too long is cut with "…". */
 .w-bottom { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(max-content, 1fr);
-  align-items: end; gap: 14px; margin-top: 10px; }
+  align-items: end; gap: 12px; margin-top: 12px; }
 .counter { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .counter-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -262,18 +266,14 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 /* A narrower card: first tighten up, then shorten the button text. The page's
    own minimum width keeps a card wide enough for the last step. */
 @container wrestler (max-width: 600px) {
-  .w-bottom { gap: 10px; }
-  .counter-row { gap: 4px; }
-  .w-count { min-width: 30px; }
   .btn.minus { width: 36px; }
   .btn.plus { padding: 0 10px; }
 }
-@container wrestler (max-width: 510px) {
+@container wrestler (max-width: 530px) {
   .btn.plus .full { display: none; }
   .btn.plus .short { display: block; }
 }
-@container wrestler (max-width: 450px) {
-  .w-bottom { gap: 8px; }
+@container wrestler (max-width: 470px) {
   .w-points { min-width: 56px; }
   .btn.minus { width: 32px; }
   .btn.plus { padding: 0 8px; }
