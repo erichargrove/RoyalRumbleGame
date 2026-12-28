@@ -91,8 +91,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   remembered). A spin takes about 5 seconds; every Rumble in the pool is
   equally likely, and the pick is made before the animation starts. If your
   system asks for reduced motion, the pick shows straight away. Then **Start
-  this Rumble** deals the numbers for it (30 entrants, 50 for the Greatest
-  Royal Rumble), or **Spin again** picks anew; spins change nothing and are
+  this Rumble** deals the numbers for it with that event's entrant count (30;
+  20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble), or **Spin again** picks anew; spins change nothing and are
   not kept. **Manage pool** unfolds the list, to add a Rumble (event and
   optional label) or remove one. A Rumble leaves the pool by itself when you
   finish it; reopening it doesn't put it back. With an empty pool, add a
@@ -236,7 +236,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `POST /api/ranking/{id}/move` | `{"position": n}` (drag and drop) or `{"direction": "up" \| "down"}` (the arrows) |
 | `DELETE /api/ranking/{id}` | Remove an entry (its Rumble stays in History) |
 | `GET /api/ranking.csv` | Download the ranking: position, event, label, played in app, Rumble winner, both players' points, who won |
-| `GET /api/pool` | The pool: `id`, `event`, `label`, `entrants` (null: the default 30) |
+| `GET /api/pool` | The pool: `id`, `event`, `label`, `entrants` (the event's own count) |
 | `POST /api/pool` | `{"event": "Royal Rumble 1999", "label"?, "entrants"?}`: add an entry; a duplicate is refused. Replies with `pool` and the new `entry` too |
 | `DELETE /api/pool/{id}` | Remove an entry |
 | `POST /api/pool/spin` | Pick a random `entry` (also replies with the `pool` it came from); changes nothing. `409` when the pool is empty |
@@ -299,7 +299,8 @@ file with a ranking can't be opened by 0.1.x versions of the app.
 ### Bundled pool
 
 `royalrumble/data/pool.json` is the pool that ships with the app: 38 Rumbles
-(`{"pool": [{"event": ..., "label": ..., "entrants": null}, ...]}`). It is
+(`{"pool": [{"event": ..., "label": ..., "entrants": null}, ...]}`; null
+means the event's usual count, see `EVENT_ENTRANTS` in `game.py`). It is
 added only to a data file that has no `pool` key (a new install, a data file
 from 0.2.x or older, or after starting over), leaving out any Rumble you have
 already finished or ranked. A pool you emptied stays empty, and a later

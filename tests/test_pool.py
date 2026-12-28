@@ -80,11 +80,11 @@ class PoolTest(TempDir):
         e, saved = self.g.add_pool("  Royal Rumble 2018 ", " Men's ")
         self.assertTrue(saved)
         self.assertEqual(e, {"id": 1, "event": "Royal Rumble 2018",
-                             "label": MENS, "entrants": None})
+                             "label": MENS, "entrants": 30})
         self.g.add_pool("Royal Rumble 2018", WOMENS)
         self.g.add_pool("Small Rumble", entrants=20)
         pool = self.g.pool()
-        self.assertEqual([e["entrants"] for e in pool], [None, None, 20])
+        self.assertEqual([e["entrants"] for e in pool], [30, 30, 20])
         self.assertEqual(self.disk()["pool"], pool)
         self.g.close()
         with Game(self.path) as again:
@@ -106,7 +106,10 @@ class PoolTest(TempDir):
                 self.g.add_pool(*args)
         self.assertNotIn("pool", self.g.data)
 
-    def test_greatest_royal_rumble_has_50_entrants(self):
+    def test_entrants_follow_the_event(self):
+        for event, n in (("ROYAL RUMBLE 1988", 20), ("Royal Rumble 2011", 40),
+                         ("Royal Rumble 1989", 30)):
+            self.assertEqual(self.g.add_pool(event)[0]["entrants"], n)
         e, _ = self.g.add_pool("greatest royal rumble")
         self.assertEqual(e["entrants"], 50)
         r, _ = self.g.create_rumble(e["event"], e["entrants"], e["label"])
@@ -266,7 +269,15 @@ class BundledPoolTest(TempDir):
     def test_seeded_on_a_new_install(self):
         g = self.open()
         self.assertEqual(set(names(g.pool())), BUNDLED)
-        self.assertEqual(self.disk()["pool"], g.pool())
+        self.assertEqual(names(self.disk()["pool"]), names(g.pool()))
+
+    def test_every_entry_has_its_entrant_count(self):
+        g = self.open()
+        odd = {"Royal Rumble 1988": 20, "Royal Rumble 2011": 40,
+               "Greatest Royal Rumble": 50}
+        for pool in (g.pool(), export.to_json(g.data)["pool"]):
+            for e in pool:
+                self.assertEqual(e["entrants"], odd.get(e["event"], 30), e)
 
     def test_seeded_on_an_older_file(self):
         self.without_pool()

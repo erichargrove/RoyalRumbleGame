@@ -22,8 +22,9 @@ MAX_ENTRANTS = 60
 DEFAULT_ENTRANTS = 30
 NUMBERS_PER_PLAYER = 5
 FINAL_FOUR_SIZE = 4
-# The usual entrant count of an event that doesn't have the default one.
-EVENT_ENTRANTS = {"greatest royal rumble": 50}
+# The events (as name_key) that didn't have the default number of entrants.
+EVENT_ENTRANTS = {"royal rumble 1988": 20, "royal rumble 2011": 40,
+                  "greatest royal rumble": 50}
 
 MAX_PLAYER_NAME = 30
 MAX_WRESTLER_NAME = 60
@@ -128,6 +129,11 @@ def rank_key(event, label):
     """Event+label pairs that differ only in case are one ranking entry
     (and one pool entry)."""
     return (name_key(event), name_key(label))
+
+
+def usual_entrants(event):
+    """How many entrants an event had: 30, but for a few."""
+    return EVENT_ENTRANTS.get(name_key(event), DEFAULT_ENTRANTS)
 
 
 def full_name(e):
@@ -351,6 +357,13 @@ def check_pool(data):
         next_id = data["pool_next_id"]
         _require(_is_int(next_id) and next_id > max(ids, default=0),
                  "pool_next_id must be more than every pool id")
+
+
+def pool_rows(data):
+    """The pool as shown and exported: every entry with its entrant count
+    (stored as null when it is the event's usual one)."""
+    return [{**e, "entrants": e["entrants"] or usual_entrants(e["event"])}
+            for e in data.get("pool", [])]
 
 
 def validate_data(data):
@@ -953,7 +966,7 @@ class Game:
 
     def pool(self):
         """The Rumbles still to watch, which the picker draws from."""
-        return copy.deepcopy(self.data.get("pool", []))
+        return pool_rows(self.data)
 
     @staticmethod
     def _keep_next_pool_id(data):
@@ -971,13 +984,12 @@ class Game:
         return self.rng.choice(pool)
 
     def add_pool(self, event, label="", entrants=None):
-        """Add a Rumble to the pool. ``entrants`` None means the usual
-        count: 50 for the Greatest Royal Rumble, else the default. Returns
-        ``(entry, saved)``."""
+        """Add a Rumble to the pool. ``entrants`` None means the
+        event's usual count. Returns ``(entry, saved)``."""
         event = clean_event(event)
         label = clean_text(label, "Label", MAX_LABEL)
         if entrants is None:
-            entrants = EVENT_ENTRANTS.get(name_key(event))
+            entrants = usual_entrants(event)
         else:
             check_entrants(entrants)
 

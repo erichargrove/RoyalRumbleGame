@@ -229,11 +229,11 @@ Sound, spin history, weighted odds, per-player pools, pools beyond Royal Rumbles
 
 ### Decisions made while building
 - **The draw is made by the server** (`POST /api/pool/spin`), before the animation starts. The reply includes the pool it was drawn from, so the page animates exactly that list.
-- **The wheel's pointer is on the right**, where the winning name reads level. Slices and reels show short names ("2018 Men's"); the confirm screen shows the full event. The slot machine has three reels that all stop on the pick, one after the other in the last second. The winner is marked for a moment (0.9 s) after the 5 second spin, then the confirm screen shows.
+- **The wheel's pointer is on the right**, where the winning name reads level. Slices show short names ("2018 Men's"); the confirm screen shows the full event. The slot machine is one wide reel showing the full event name and its label (at Eric's request; three reels showing the same name looked odd). The winner is marked for a moment (0.9 s) after the 5 second spin, then the confirm screen shows.
 - **While spinning**, the picker switch and adding to or removing from the pool wait. Going to another tab and back doesn't disturb a spin or a pick.
 - **Seeding leaves out Rumbles already finished or ranked** in that data file (case-insensitive), so nothing already watched is in the pool.
 - **After starting over** from a data file that couldn't be loaded, the pool is added straight away, as it is the only way to start a Rumble.
 - **`pool_next_id`** is kept next to `pool`, like `ranking_next_id`, so ids are never reused. The data file version stays 1; a file with a pool can't be opened by 0.2.x or older.
-- **Adding the Greatest Royal Rumble by hand** gives it 50 entrants again. The entrant count can still be changed in Setup, as before.
+- **Entrant counts** (at Eric's request): every pool entry shows and starts with its event's own count, also when added by hand: 20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble, 30 for the rest. An entry stored with `entrants: null` gets it from the table in `game.py`. The count can still be changed in Setup, as before.
 - **Removing an entry** asks first, like the ranking.
 - **`last_event`** is gone from `/api/state`: it only fed the "Same as last" shortcut of the typed form.

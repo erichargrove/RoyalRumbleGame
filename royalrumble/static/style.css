@@ -397,17 +397,17 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
   filter: drop-shadow(0 2px 3px color-mix(in srgb, #000 50%, transparent)); }
 
 /* Three rows show; .reel-row is REEL_ROW_PX (app.js) high. */
-.slot { position: relative; max-width: 860px; margin: 24px auto 28px; padding: 18px; border-radius: 22px;
+.slot { position: relative; max-width: 760px; margin: 24px auto 28px; padding: 18px; border-radius: 22px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--p0) 40%, var(--surface-2)), color-mix(in srgb, var(--p1) 40%, var(--surface-2)));
   border: 1px solid var(--border); box-shadow: var(--shadow); }
-.reels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .reel { height: 216px; overflow: hidden; border-radius: 12px; background: var(--bg); border: 1px solid var(--border);
   -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
   mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
 .reel-strip { will-change: transform; }
-.reel-row { height: 72px; padding: 0 10px; display: grid; place-items: center; text-align: center;
-  font-size: 21px; font-weight: 800; line-height: 1.15; }
-.reel-row span { max-width: 100%; max-height: 2.3em; overflow: hidden; overflow-wrap: anywhere; }
+.reel-row { height: 72px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 14px; white-space: nowrap; }
+.reel-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.reel-event { font-size: 32px; font-weight: 800; letter-spacing: -.5px; }
+.reel-row .label-tag { font-size: 18px; padding: 3px 14px; }
 .payline { position: absolute; left: 8px; right: 8px; top: 50%; height: 72px; transform: translateY(-50%);
   border: 3px solid var(--bad); border-radius: 12px; pointer-events: none; }
 .slot.landed .payline { border-color: var(--gold); box-shadow: 0 0 24px -4px var(--gold); }
@@ -425,9 +425,9 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .pool-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .pool-card > summary h2 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); flex: 1; }
 .pool-card[open] > summary { margin-bottom: 14px; }
-.pool-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px; }
+.pool-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px; }
 .pool-row { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 4px 6px 4px 12px; border-radius: 10px; background: var(--surface-2); }
-.pool-row > .icon-btn { margin-left: auto; }
+.pool-row > .small-text { margin-left: auto; }
 .pool-name { font-weight: 600; overflow-wrap: anywhere; min-width: 110px; }
 .pool-row .label-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pool-row .small-text { white-space: nowrap; }

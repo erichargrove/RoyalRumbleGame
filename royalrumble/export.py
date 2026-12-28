@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 
 from . import __version__, scoring
-from .game import ranking_rows
+from .game import pool_rows, ranking_rows
 
 CSV_COLUMNS = [
     "rumble_id", "event", "label", "date", "created_utc", "entrants", "player", "number", "wrestler",
@@ -69,7 +69,7 @@ def to_json(data):
             "events": scoring.event_totals(data["rumbles"]),
             "totals": scoring.all_time_totals(data["rumbles"]),
             "ranking": ranking_json(data),
-            "pool": [dict(e) for e in data.get("pool", [])]}
+            "pool": pool_rows(data)}
 
 
 def ranking_json(data):

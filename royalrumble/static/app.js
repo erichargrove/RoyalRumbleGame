@@ -21,8 +21,7 @@ const PICKER_KEY = "royalrumble.picker";
 const PICKERS = [["wheel", "🎡 Wheel"], ["slot", "🎰 Slot machine"]];
 const SPIN_MS = 5000;                     // how long a spin takes
 const LANDED_MS = 900;                    // then the winner shows before the confirm screen
-const REEL_STOPS = [4200, 4600, SPIN_MS]; // when each slot machine reel stops
-const REEL_ROWS = [40, 46, 52];           // how many rows each one rolls
+const REEL_ROWS = 48;                     // how many rows the slot machine rolls
 const REEL_ROW_PX = 72;                   // height of .reel-row in style.css
 const NAME_SAVE_DELAY = 900; // ms after the last keystroke a name is saved
 const LABEL_IDEAS = ["Men's", "Women's"];
@@ -114,7 +113,7 @@ const ui = {
   spin: null,                   // the spin going on: {waiting: true}, then see spinPool()
   pick: null,                   // the pool entry it picked, waiting for a yes
   wheelAngle: 0,                // where the wheel stopped, in degrees
-  reels: null,                  // the three rows each reel stopped on
+  reel: null,                   // the three rows the slot machine stopped on
   setupEntrants: null,          // entrant count typed on the Setup screen
   meta: {},                     // "id:event" / "id:label" -> text being typed
   confirm: null,                // "discard" | "start-over" | "quit" | "reopen" | "finish" | "remove:{id}" | "pool:{id}"
@@ -436,9 +435,8 @@ function renderFirstRun() {
 // re-render in the middle, can work out where everything is right now.
 
 const reducedMotion = () => !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const pickedEntrants = (e) => e.entrants ?? S.limits.default_entrants;
 
-/** Short enough for a slice or a reel: "2018 Men's". */
+/** Short enough for a slice of the wheel: "2018 Men's". */
 function shortName(e, max = 26) {
   const name = `${e.event.replace(/^royal rumble\s+(?=\S)/i, "")} ${e.label}`.trim();
   const chars = [...name];
@@ -485,7 +483,7 @@ async function spinPool() {
   if (!out) { ui.spin = null; render(); return; }
   setPool(out.pool);
   const s = { kind: ui.picker, entry: out.entry, pool: out.pool, start: performance.now(), landed: false };
-  if (s.kind === "wheel") planWheel(s); else planReels(s);
+  if (s.kind === "wheel") planWheel(s); else planReel(s);
   if (reducedMotion()) {
     settle(s);
     ui.spin = null;
@@ -498,10 +496,10 @@ async function spinPool() {
   requestAnimationFrame(spinFrame);
 }
 
-/** Leave the wheel or the reels where the spin ended. */
+/** Leave the wheel or the reel where the spin ended. */
 function settle(s) {
   if (s.kind === "wheel") ui.wheelAngle = s.to % 360;
-  else ui.reels = s.strips.map((strip) => strip.slice(0, 3));
+  else ui.reel = s.strip.slice(0, 3);
 }
 
 function spinFrame() {
@@ -516,9 +514,8 @@ function spinFrame() {
   }
   const rotor = document.querySelector(".wheel-rotor");
   if (rotor && s.kind === "wheel") rotor.style.transform = `rotate(${wheelAngleAt(s, t)}deg)`;
-  if (s.kind === "slot") {
-    document.querySelectorAll(".reel-strip").forEach((el, i) => { el.style.transform = `translateY(${reelOffsetAt(s, i, t)}px)`; });
-  }
+  const strip = document.querySelector(".reel-strip");
+  if (strip && s.kind === "slot") strip.style.transform = `translateY(${reelOffsetAt(s, t)}px)`;
   if (t >= SPIN_MS && !s.landed) {
     s.landed = true;
     settle(s);
@@ -542,32 +539,27 @@ function planWheel(s) {
 
 const wheelAngleAt = (s, t) => s.from + (s.to - s.from) * easeOut(t / SPIN_MS);
 
-// Three reels with the same pick, stopping one after the other. A strip
-// starts with the rows it ends on (the pick in the middle of three) and
-// ends with the rows showing now, so it rolls downwards from now to then.
-function planReels(s) {
+// The strip starts with the rows it ends on (the pick in the middle of
+// three) and ends with the rows showing now, so it rolls downwards from now
+// to then.
+function planReel(s) {
   const other = (not) => {
     const choices = s.pool.filter((e) => e.id !== not.id);
     return choices.length ? choices[Math.floor(Math.random() * choices.length)] : not;
   };
-  const now = idleReels(s.pool);
-  s.strips = REEL_ROWS.map((rows, i) => {
-    const strip = [other(s.entry), s.entry];
-    while (strip.length < rows) strip.push(other(strip[strip.length - 1]));
-    return [...strip, ...now[i]];
-  });
+  const strip = [other(s.entry), s.entry];
+  while (strip.length < REEL_ROWS) strip.push(other(strip[strip.length - 1]));
+  s.strip = [...strip, ...idleReel(s.pool)];
 }
 
-function reelOffsetAt(s, i, t) {
-  return -(s.strips[i].length - 3) * REEL_ROW_PX * (1 - easeOut(t / REEL_STOPS[i]));
+function reelOffsetAt(s, t) {
+  return -(s.strip.length - 3) * REEL_ROW_PX * (1 - easeOut(t / SPIN_MS));
 }
 
-function idleReels(pool) {
+function idleReel(pool) {
   const known = new Set(pool.map((e) => e.id));
-  if (!ui.reels || !ui.reels.flat().every((e) => known.has(e.id))) {
-    ui.reels = REEL_ROWS.map((_, i) => [0, 1, 2].map((k) => pool[(i * 5 + k) % pool.length]));
-  }
-  return ui.reels;
+  if (!ui.reel || !ui.reel.every((e) => known.has(e.id))) ui.reel = [0, 1, 2].map((k) => pool[k % pool.length]);
+  return ui.reel;
 }
 
 function renderWheel(pool, s) {
@@ -596,13 +588,14 @@ function renderWheel(pool, s) {
 }
 
 function renderSlot(pool, s) {
-  const strips = s ? s.strips : idleReels(pool);
-  const t = s ? performance.now() - s.start : 0;
+  const strip = s ? s.strip : idleReel(pool);
+  const offset = s ? reelOffsetAt(s, performance.now() - s.start) : 0;
   return h("div", { class: `slot${s && s.landed ? " landed" : ""}`, "aria-hidden": "true" },
-    h("div", { class: "reels" },
-      strips.map((strip, i) => h("div", { class: "reel" },
-        h("div", { class: "reel-strip", style: `transform: translateY(${s ? reelOffsetAt(s, i, t) : 0}px)` },
-          strip.map((e) => h("div", { class: "reel-row" }, h("span", {}, shortName(e, 40)))))))),
+    h("div", { class: "reel" },
+      h("div", { class: "reel-strip", style: `transform: translateY(${offset}px)` },
+        strip.map((e) => h("div", { class: "reel-row" },
+          h("span", { class: "reel-event" }, e.event),
+          e.label ? h("span", { class: "label-tag" }, e.label) : null)))),
     h("div", { class: "payline" }));
 }
 
@@ -612,14 +605,14 @@ function renderPick(e) {
     if (ui.pick !== e) return;                  // a second click while it is sent
     ui.pick = null;
     const out = await act("POST", "/api/rumbles",
-      { event: e.event, label: e.label, entrants: pickedEntrants(e) }, "Numbers dealt!");
+      { event: e.event, label: e.label, entrants: e.entrants }, "Numbers dealt!");
     if (!out) { ui.pick = e; render(); }
   };
   return h("div", { class: "pick", role: "status" },
     h("div", { class: "result-event" }, "Your next Rumble"),
     h("h2", { class: "pick-title" }, e.event),
     e.label ? h("div", { class: "label-tag pick-label" }, e.label) : null,
-    h("p", { class: "muted" }, `${pickedEntrants(e)} entrants`),
+    h("p", { class: "muted" }, `${e.entrants} entrants`),
     h("div", { class: "pick-actions" },
       h("button", { class: "btn primary big", type: "button", "data-key": "pick-start", onclick: start }, "🤼 Start this Rumble"),
       h("button", { class: "btn big", type: "button", "data-key": "pick-again", onclick: spinPool }, "🔁 Spin again")));
@@ -675,7 +668,7 @@ function renderManagePool() {
       : [
         h("span", { class: "pool-name" }, e.event),
         e.label ? h("span", { class: "label-tag" }, e.label) : null,
-        e.entrants ? h("span", { class: "muted small-text" }, `${e.entrants} entrants`) : null,
+        h("span", { class: "muted small-text" }, `${e.entrants} entrants`),
         h("button", { class: "icon-btn", type: "button", disabled: busy, title: "Remove from the pool",
           "aria-label": `Remove ${entryName(e)} from the pool`,
           onclick: () => { ui.confirm = `pool:${e.id}`; render(); } }, "✕"),
