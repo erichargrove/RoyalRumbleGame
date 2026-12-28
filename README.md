@@ -88,7 +88,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   the Home screen.
 - **Home** picks the next Rumble from the pool of those you still want to
   watch, with a **Wheel** or a **Slot machine** (the last one used is
-  remembered). A spin takes about 5 seconds; every Rumble in the pool is
+  remembered). A spin takes about 7 seconds on the wheel and 5 on
+  the slot machine; every Rumble in the pool is
   equally likely, and the pick is made before the animation starts. If your
   system asks for reduced motion, the pick shows straight away. Then **Start
   this Rumble** deals the numbers for it with that event's entrant count (30;
