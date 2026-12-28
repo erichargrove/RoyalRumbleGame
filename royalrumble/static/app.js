@@ -509,7 +509,8 @@ function spinFrame() {
   const t = performance.now() - s.start;
   if (t >= SPIN_MS + LANDED_MS) {
     ui.spin = null;
-    ui.pick = s.entry;
+    // Unless it was ranked (so left the pool) on another tab meanwhile.
+    ui.pick = ui.pool.some((e) => e.id === s.entry.id) ? s.entry : null;
     render();
     return;
   }
@@ -706,7 +707,7 @@ function renderManagePool() {
     LABEL_IDEAS.map((l) => h("button", { type: "button", class: `chip${a.label === l ? " on" : ""}`,
       onclick: () => { a.label = a.label === l ? "" : l; render(); } }, l)),
     h("button", { class: "btn primary", type: "submit", disabled: busy }, "Add")),
-  h("p", { class: "muted hint" }, "The Rumbles you still want to watch. One leaves the pool by itself when you finish it."),
+  h("p", { class: "muted hint" }, "The Rumbles you still want to watch. One leaves the pool by itself when you finish or rank it."),
   sorted.length ? h("ul", { class: "pool-list" }, sorted.map(row)) : null);
 }
 
@@ -1150,10 +1151,11 @@ function renderHistoryDetail() {
 
 const entryName = (e) => (e.label ? `${e.event} · ${e.label}` : e.event);
 
-/** A ranking change; the reply carries the new list. */
+/** A ranking change; the reply carries the new list, and the pool, which a
+ *  ranked Rumble leaves. */
 function rankingAct(method, url, json, okText) {
   return act(method, url, json, okText).then((out) => {
-    if (out && out.ranking) { ui.ranking = out.ranking; ui.rankingStale = false; render(); }
+    if (out && out.ranking) { ui.ranking = out.ranking; ui.rankingStale = false; setPool(out.pool); render(); }
     return out;
   });
 }

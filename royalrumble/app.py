@@ -530,7 +530,9 @@ def create_app(session: Session | None = None, data_file=None,
         with session.lock:
             g = session.require_game()
             entry, saved = call(g)
-            return {**reply(saved), "ranking": g.ranking(), "entry": entry}
+            # Ranking a Rumble takes it out of the pool.
+            return {**reply(saved), "ranking": g.ranking(), "entry": entry,
+                    "pool": g.pool()}
 
     @app.get("/api/ranking")
     def ranking():

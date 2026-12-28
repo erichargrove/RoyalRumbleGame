@@ -95,7 +95,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble), or **Spin again** picks anew; spins change nothing and are
   not kept. **Manage pool** unfolds the list, to add a Rumble (event and
   optional label) or remove one. A Rumble leaves the pool by itself when you
-  finish it; reopening it doesn't put it back. With an empty pool, add a
+  finish it or rank it; reopening it or removing it from the ranking doesn't
+  put it back. With an empty pool, add a
   Rumble first.
 - **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
   change the entrant count (deals again), or discard. **Start Rumble** locks
@@ -206,7 +207,9 @@ mistake never leaves a stale total. All of it lives in
   an entry whose Rumble is gone keeps its event and label without a link.
 - The pool has each event+label pair once (case doesn't matter), with the
   same name rules. Finishing a Rumble removes the entry with its event and
-  label, in the same save.
+  label, in the same save. So does ranking one, whether from its result card,
+  typed on the Ranking tab, or by renaming or automatic linking. You can still
+  add a ranked Rumble to the pool by hand, to watch it again.
 
 ## API
 
@@ -232,7 +235,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `GET /api/history` | Finished Rumbles with scores, newest first; the same grouped by event (`events`: each player's points and wins per event); all-time totals |
 | `GET /api/export.csv`, `/api/export.json` | Download the finished Rumbles (CSV: one row per wrestler, with the event name; JSON: also the per-event totals, the ranking and the pool) |
 | `GET /api/ranking` | The ranking, best first: `position`, `id`, `event`, `label`, `rumble_id` and, for a linked Rumble, `rumble` (status, scores, leader, winner) |
-| `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking` and the new `entry` too |
+| `POST /api/ranking` | `{"event"?, "label"?, "position"?, "rumble_id"?}`: add an entry at `position` (default last). With `rumble_id` (a finished Rumble) its own event and label are used; otherwise `event` is required. Replies with `ranking`, the new `entry` and the `pool` too (a ranked Rumble leaves it) |
 | `POST /api/ranking/{id}/move` | `{"position": n}` (drag and drop) or `{"direction": "up" \| "down"}` (the arrows) |
 | `DELETE /api/ranking/{id}` | Remove an entry (its Rumble stays in History) |
 | `GET /api/ranking.csv` | Download the ranking: position, event, label, played in app, Rumble winner, both players' points, who won |

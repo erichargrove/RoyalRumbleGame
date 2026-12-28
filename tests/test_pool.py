@@ -175,6 +175,70 @@ class PoolTest(TempDir):
         self.assertEqual(names(self.g.pool()), [("Royal Rumble 2001", "")])
         self.g.add_pool("Royal Rumble 1998")  # by hand it can come back
 
+    def test_ranking_by_hand_removes_the_entry_in_the_same_save(self):
+        for label in (MENS, WOMENS, ""):
+            self.g.add_pool("Royal Rumble 2018", label)
+        with mock.patch.object(self.g.store, "save",
+                               wraps=self.g.store.save) as save:
+            self.g.add_ranking(event=" ROYAL RUMBLE 2018 ", label="men's")
+        save.assert_called_once()
+        left = [("Royal Rumble 2018", WOMENS), ("Royal Rumble 2018", "")]
+        self.assertEqual(names(self.g.pool()), left)
+        self.assertEqual(names(self.disk()["pool"]), left)
+
+    def test_ranking_matches_names_like_finishing(self):
+        # Composed and decomposed accents are the same name.
+        self.g.add_pool("Rumble Caf\u00e9")
+        self.g.add_ranking(event="RUMBLE CAFE\u0301")
+        self.assertEqual(self.g.pool(), [])
+
+    def test_rank_this_rumble_removes_the_entry(self):
+        rid = self.live("Royal Rumble 1998")
+        self.g.finish(rid)
+        self.g.add_pool("royal rumble 1998")  # back in the pool by hand
+        self.g.add_pool("Royal Rumble 1998", MENS)
+        self.g.add_ranking(rumble_id=rid)
+        self.assertEqual(names(self.g.pool()), [("Royal Rumble 1998", MENS)])
+
+    def test_automatic_linking_removes_the_entry(self):
+        self.g.add_ranking(event="Royal Rumble 1998")
+        rid = self.live("Typo")
+        self.g.finish(rid)
+        self.g.add_pool("Royal Rumble 1998")
+        self.g.add_pool("Royal Rumble 2001")
+        self.g.update_rumble(rid, event="Royal Rumble 1998")
+        self.assertEqual(self.g.ranking()[0]["rumble_id"], rid)
+        self.assertEqual(names(self.g.pool()), [("Royal Rumble 2001", "")])
+
+    def test_renaming_a_ranked_rumble_removes_its_new_name(self):
+        rid = self.live("Typo")
+        self.g.finish(rid)
+        self.g.add_ranking(rumble_id=rid)
+        self.g.add_pool("Royal Rumble 1998")
+        self.g.update_rumble(rid, event="Royal Rumble 1998")
+        self.assertEqual(self.g.pool(), [])
+
+    def test_unranking_does_not_put_it_back(self):
+        self.g.add_pool("Royal Rumble 1998")
+        e, _ = self.g.add_ranking(event="Royal Rumble 1998")
+        self.g.remove_ranking(e["id"])
+        self.assertEqual(self.g.pool(), [])
+        self.assertEqual(self.g.add_pool("Royal Rumble 1998")[0]["id"], 2)
+
+    def test_a_ranked_rumble_can_be_put_back_by_hand(self):
+        self.g.add_ranking(event="Royal Rumble 1998")
+        other, _ = self.g.add_ranking(event="Royal Rumble 2001")
+        self.g.add_pool("Royal Rumble 1998")
+        self.g.move_ranking(other["id"], direction="up")
+        self.g.remove_ranking(other["id"])
+        self.assertEqual(names(self.g.pool()), [("Royal Rumble 1998", "")])
+
+    def test_refused_ranking_leaves_the_pool_alone(self):
+        self.g.add_pool("Royal Rumble 1998")
+        with self.assertRaises(GameError):
+            self.g.add_ranking(event="Royal Rumble 1998", position=5)
+        self.assertEqual(len(self.g.pool()), 1)
+
     def test_finishing_the_last_one_leaves_an_empty_pool(self):
         self.g.add_pool("Royal Rumble 1998")
         self.g.finish(self.live("Royal Rumble 1998"))
@@ -424,6 +488,16 @@ class PoolApiTest(TempDir):
         self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))
         self.assertEqual(self.pool(), [])
         self.error(self.c.post("/api/pool/spin"), 409)
+
+    def test_ranking_replies_carry_the_updated_pool(self):
+        self.ok(self.add(event="Royal Rumble 2018", label=MENS))
+        self.ok(self.add(event="Royal Rumble 2018", label=WOMENS))
+        out = self.ok(self.c.post("/api/ranking", json={
+            "event": "royal rumble 2018", "label": "men's"}))
+        self.assertEqual(names(out["pool"]), [("Royal Rumble 2018", WOMENS)])
+        self.assertEqual(out["pool"], self.pool())
+        out = self.ok(self.c.delete(f"/api/ranking/{out['entry']['id']}"))
+        self.assertEqual(names(out["pool"]), [("Royal Rumble 2018", WOMENS)])
 
     def test_writes_from_other_sites_are_refused(self):
         evil = {"Origin": "http://evil.example"}

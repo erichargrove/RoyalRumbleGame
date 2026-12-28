@@ -438,6 +438,30 @@ def relink_ranking(data):
             linked.add(match["id"])
 
 
+def drop_from_pool(data, keys):
+    """Remove the pool entries with these ``rank_key``s: they have been
+    watched. No id is ever used again, even when it was the highest."""
+    pool = data.get("pool")
+    if not pool:
+        return
+    data.setdefault("pool_next_id", max(e["id"] for e in pool) + 1)
+    data["pool"] = [e for e in pool
+                    if rank_key(e["event"], e["label"]) not in keys]
+
+
+def newly_ranked(before, after):
+    """The ``rank_key``s a change ranked: entries added or renamed, and
+    entries that got linked to another Rumble."""
+    old = {rank_key(e["event"], e["label"]): e["rumble_id"]
+           for e in before.get("ranking", [])}
+    keys = set()
+    for e in after.get("ranking", []):
+        key = rank_key(e["event"], e["label"])
+        if key not in old or e["rumble_id"] not in (None, old[key]):
+            keys.add(key)
+    return keys
+
+
 def ranking_rows(data):
     """The ranking as shown and exported, best first: each entry with its
     ``position`` and, for a linked Rumble, what is read from it (status,
@@ -520,6 +544,9 @@ class Game:
         work = copy.deepcopy(self.store.data)
         result = fn(work)
         relink_ranking(work)
+        # However it got ranked, a Rumble leaves the pool. Only what this
+        # change ranked: one put back in the pool by hand later stays there.
+        drop_from_pool(work, newly_ranked(self.store.data, work))
         validate_data(work)  # Never keep data the loader would refuse.
         self.store.data = work
         return result, self.store.save()
@@ -689,11 +716,7 @@ class Game:
             r = self._find(data, rumble_id)
             self._in_status(r, "live", action="finish it")
             r["status"] = "finished"
-            if "pool" in data:
-                self._keep_next_pool_id(data)
-                key = rank_key(r["event"], r["label"])
-                data["pool"] = [e for e in data["pool"] if rank_key(
-                    e["event"], e["label"]) != key]
+            drop_from_pool(data, {rank_key(r["event"], r["label"])})
             return r
         return self._change(apply)
 
