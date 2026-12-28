@@ -11,6 +11,9 @@ web app (Python + FastAPI, plain JavaScript and CSS) and opens in your browser.
 
 ![The live screen](docs/screenshots/live.png)
 
+*The live screen during a Rumble: the winner ticked on the left, and greyed-out
+wrestlers that have been eliminated (the Eliminated tick never changes points).*
+
 ## Download and run (no Python needed)
 
 Download the file for your computer from the project's GitHub **Releases**
