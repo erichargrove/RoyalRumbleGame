@@ -156,7 +156,7 @@ it, the page says so and offers what can be done (start over, try again).
 | --- | --- |
 | ![Setup](docs/screenshots/setup.png) | ![History](docs/screenshots/history.png) |
 
-| Next Rumble: the wheel | Next Rumble: the slot machine |
+| Next Rumble: the wheel | Next Rumble: the slot machine, with Manage pool open |
 | --- | --- |
 | ![The wheel](docs/screenshots/picker-wheel.png) | ![The slot machine](docs/screenshots/picker-slot.png) |
 
