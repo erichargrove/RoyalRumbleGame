@@ -317,6 +317,31 @@ class RumbleApiTest(GameApiTest):
                                    json={"label": "Men's"}))
         self.assertEqual(out["rumble"]["label"], "Men's")
 
+    def test_numbers_per_player(self):
+        r = self.create()
+        url = f"/api/rumbles/{r['id']}"
+        self.assertEqual((r["numbers_per_player"], r["max_numbers"]), (5, 10))
+        self.assertNotIn("numbers_per_player", self.disk()["rumbles"][0])
+        self.assertNotIn("max_numbers", self.disk()["rumbles"][0])
+        for n in (1, 10):
+            r = self.ok(self.c.patch(url, json={"numbers_per_player": n}))[
+                "rumble"]
+            self.assertEqual(r["numbers_per_player"], n)
+            self.assertEqual([len(self.numbers(r, p)) for p in (0, 1)], [n, n])
+        for bad in (0, 11, "5", 5.5, True):
+            self.error(self.c.patch(url, json={"numbers_per_player": bad}))
+        r = self.ok(self.c.patch(url, json={"entrants": 10}))["rumble"]
+        self.assertEqual((r["numbers_per_player"], r["max_numbers"]), (5, 5))
+        self.assertIn("to 5", self.error(
+            self.c.patch(url, json={"numbers_per_player": 6})))
+        self.ok(self.c.patch(url, json={"numbers_per_player": 2}))
+        self.ok(self.c.post(f"{url}/start"))
+        self.assertIn("live", self.error(
+            self.c.patch(url, json={"numbers_per_player": 3})))
+        self.ok(self.c.post(f"{url}/finish"))
+        row = self.ok(self.c.get("/api/history"))["rumbles"][0]
+        self.assertEqual(row["numbers_per_player"], 2)
+
     def test_finish_without_winner(self):
         r = self.live()
         out = self.ok(self.c.post(f"/api/rumbles/{r['id']}/finish"))

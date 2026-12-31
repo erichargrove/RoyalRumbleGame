@@ -58,6 +58,9 @@ function svg(tag, attrs = {}, ...children) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** "30 entrants · 5 numbers each" */
+const rumbleSize = (r) => `${r.entrants} entrants · ${plural(r.numbers_per_player, "number")} each`;
+
 function fmtDate(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso || "";
@@ -428,7 +431,7 @@ function renderFirstRun() {
   return h("section", { class: "card hero" },
     h("div", { class: "hero-icon", "aria-hidden": "true" }, "👑"),
     h("h2", { class: "hero-title" }, "Who's playing?"),
-    h("p", { class: "muted" }, "Two players, each dealt 5 entry numbers per Rumble. The names are kept for every Rumble you play."),
+    h("p", { class: "muted" }, "Two players, each dealt their own entry numbers for every Rumble. The names are kept for every Rumble you play."),
     playersForm("Save players"));
 }
 
@@ -673,7 +676,8 @@ function renderPick(e) {
     stopSpinSound();
     const out = await act("POST", "/api/rumbles",
       { event: e.event, label: e.label, entrants: e.entrants }, "Numbers dealt!");
-    if (!out) { ui.pick = e; render(); }
+    ui.pick = out ? null : e;                   // also drops one made while it was sent
+    if (!out) render();
   };
   return h("div", { class: "pick", role: "status" },
     h("div", { class: "result-event" }, "Your next Rumble"),
@@ -683,6 +687,18 @@ function renderPick(e) {
     h("div", { class: "pick-actions" },
       h("button", { class: "btn primary big", type: "button", "data-key": "pick-start", onclick: start }, "🤼 Start this Rumble"),
       h("button", { class: "btn big", type: "button", "data-key": "pick-again", onclick: spinPool }, "🔁 Spin again")));
+}
+
+/** Pick from the Manage pool list: from here on the same as a spin that
+ *  landed on it. Nothing is sent, so the pool stays as it is. */
+function pickFromPool(e) {
+  if (ui.spin) return;
+  stopSpinSound();
+  ui.confirm = null;
+  ui.pick = e;
+  render();
+  // The pick shows at the top, often a screen or more above the list.
+  window.scrollTo(0, 0);
 }
 
 function renderPicker() {
@@ -739,6 +755,9 @@ function renderManagePool() {
         h("span", { class: "pool-name" }, e.event),
         e.label ? h("span", { class: "label-tag" }, e.label) : null,
         h("span", { class: "muted small-text" }, `${e.entrants} entrants`),
+        h("button", { class: "btn small", type: "button", disabled: busy, "data-key": `pool-pick:${e.id}`,
+          title: "Make this your next Rumble", "aria-label": `Pick ${entryName(e)}`,
+          onclick: () => pickFromPool(e) }, "Pick"),
         h("button", { class: "icon-btn", type: "button", disabled: busy, title: "Remove from the pool",
           "aria-label": `Remove ${entryName(e)} from the pool`,
           onclick: () => { ui.confirm = `pool:${e.id}`; render(); } }, "✕"),
@@ -757,7 +776,7 @@ function renderManagePool() {
     LABEL_IDEAS.map((l) => h("button", { type: "button", class: `chip${a.label === l ? " on" : ""}`,
       onclick: () => { a.label = a.label === l ? "" : l; render(); } }, l)),
     h("button", { class: "btn primary", type: "submit", disabled: busy }, "Add")),
-  h("p", { class: "muted hint" }, "The Rumbles you still want to watch. One leaves the pool by itself when you finish or rank it."),
+  h("p", { class: "muted hint" }, "The Rumbles you still want to watch. Pick one to play it next without a spin. One leaves the pool by itself when you finish or rank it."),
   sorted.length ? h("ul", { class: "pool-list" }, sorted.map(row)) : null);
 }
 
@@ -834,11 +853,25 @@ function renderSetup(r) {
       flash(`The number of entrants must be a whole number from ${lim.min_entrants} to ${lim.max_entrants}.`, "error");
       return;
     }
-    act("PATCH", rumbleUrl(r), { entrants: n }, `Dealt again from 1 to ${n}.`).then(() => { ui.setupEntrants = null; render(); });
+    const dealt = (o) => {
+      const each = o.rumble.numbers_per_player;
+      return `Dealt again from 1 to ${n}${each < r.numbers_per_player ? `, now ${plural(each, "number")} each` : ""}.`;
+    };
+    act("PATCH", rumbleUrl(r), { entrants: n }, dealt).then(() => { ui.setupEntrants = null; render(); });
   };
+  const each = r.numbers_per_player;
+  const counts = [];
+  for (let n = lim.min_numbers; n <= lim.max_numbers; n++) {
+    counts.push(h("button", { type: "button", class: `chip${n === each ? " on" : ""}`, "data-key": `setup-numbers:${n}`,
+      "aria-pressed": String(n === each), disabled: n > r.max_numbers,
+      title: n > r.max_numbers ? `${r.entrants} entrants are enough for ${r.max_numbers} each` : null,
+      onclick: () => {
+        if (n !== each) act("PATCH", rumbleUrl(r), { numbers_per_player: n }, `Dealt again: ${plural(n, "number")} each.`);
+      } }, String(n)));
+  }
   const panels = [0, 1].map((p) => h("section", { class: `card player-panel p${p}` },
     h("div", { class: "panel-head" }, h("h2", { class: "player-name" }, S.players[p])),
-    h("div", { class: "numbers" },
+    h("div", { class: `numbers${each > 5 ? " many" : ""}`, style: `--cols: ${Math.min(each, 5)}` },
       r.wrestlers.filter((w) => w.player === p).map((w) => h("div", { class: "number-chip", "data-number": w.number }, `#${w.number}`)))));
   return [
     h("section", { class: "card rumble-head" },
@@ -855,7 +888,9 @@ function renderSetup(r) {
               oninput: (e) => { ui.setupEntrants = e.target.value; render(); },
               onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); changeEntrants(); } } })),
           Number(entrants) !== r.entrants ? h("button", { class: "btn", type: "button", onclick: changeEntrants }, "Apply and re-deal") : null)),
-      h("p", { class: "muted" }, `Each player has 5 numbers from 1 to ${r.entrants}. Re-deal as often as you like; starting the Rumble locks them.`)),
+      h("div", { class: "numbers-pick", role: "group", "aria-label": "Numbers per player" },
+        h("span", { class: "muted" }, "Numbers per player"), counts),
+      h("p", { class: "muted" }, `Each player has ${plural(each, "number")} from 1 to ${r.entrants}. Changing either deals again. Re-deal as often as you like; starting the Rumble locks everything.`)),
     h("div", { class: "panels" }, panels),
     h("div", { class: "actions-bar" },
       ui.confirm === "discard"
@@ -1026,7 +1061,7 @@ function renderLive(r) {
         h("div", {},
           h("div", { class: "status-tag live" }, "● Live"),
           rumbleTitle(r),
-          h("div", { class: "muted small-text" }, `${r.entrants} entrants`)),
+          h("div", { class: "muted small-text" }, rumbleSize(r))),
         scoreboard(r),
         h("div", { class: "head-actions" },
           metaEditor(r, "event"),
@@ -1071,6 +1106,7 @@ function renderHistory() {
       h("td", { class: "rumble-cell" }, r.label || h("span", { class: "muted" }, "Rumble")),
       h("td", {}, fmtDate(r.created)),
       h("td", { class: "num" }, String(r.entrants)),
+      h("td", { class: "num", "data-numbers": "" }, String(r.numbers_per_player)),
       h("td", { class: `num${r.leader === 0 ? " win" : ""}` }, String(r.scores[0])),
       h("td", { class: `num${r.leader === 1 ? " win" : ""}` }, String(r.scores[1])),
       h("td", {}, r.leader == null ? "Tie" : players[r.leader]),
@@ -1082,7 +1118,7 @@ function renderHistory() {
     const lead = ev.points[0] === ev.points[1] ? null : ev.points[0] > ev.points[1] ? 0 : 1;
     return h("tbody", { class: "event-group", "data-event": ev.event },
       h("tr", { class: "event-row" },
-        h("th", { colspan: 3, scope: "rowgroup" },
+        h("th", { colspan: 4, scope: "rowgroup" },
           h("span", { class: "event-name" }, ev.event),
           ev.rumbles.length > 1 ? h("span", { class: "muted event-count" }, ` · ${plural(ev.rumbles.length, "Rumble")}`) : null),
         h("td", { class: `num event-points${lead === 0 ? " win" : ""}` }, String(ev.points[0])),
@@ -1100,6 +1136,7 @@ function renderHistory() {
     groups.length ? h("table", { class: "history-table" },
       h("thead", {}, h("tr", {},
         h("th", {}, "Event / Rumble"), h("th", {}, "Date"), h("th", { class: "num" }, "Entrants"),
+        h("th", { class: "num", title: "Entry numbers per player" }, "Numbers each"),
         h("th", { class: "num" }, players[0]), h("th", { class: "num" }, players[1]),
         h("th", {}, "Won by"), h("th", {}, "Rumble winner"))),
       groups)
@@ -1187,7 +1224,7 @@ function renderHistoryDetail() {
         h("div", {},
           back,
           rumbleTitle(r),
-          h("div", { class: "muted small-text" }, `${fmtDate(r.created)} · ${r.entrants} entrants · ${r.status}`)),
+          h("div", { class: "muted small-text" }, `${fmtDate(r.created)} · ${rumbleSize(r)} · ${r.status}`)),
         scoreboard(r),
         h("div", { class: "head-actions" },
           r.status === "finished" ? metaEditor(r, "event") : null,

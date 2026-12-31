@@ -213,8 +213,15 @@ input.entrants { width: 90px; font-size: 18px; font-weight: 700; text-align: cen
 .player-panel.p0 .player-name { color: var(--p0); }
 .player-panel.p1 .player-name { color: var(--p1); }
 .panel-total { white-space: nowrap; font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.numbers { display: flex; gap: 12px; flex-wrap: wrap; }
-.number-chip { flex: 1; min-width: 90px; text-align: center; font-size: 34px; font-weight: 800; padding: 18px 8px;
+.numbers-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.numbers-pick > span { margin-right: 6px; }
+.numbers-pick .chip { min-width: 44px; padding: 7px 10px; text-align: center; font-variant-numeric: tabular-nums; }
+/* At most five in a row (--cols, app.js). Two rows are smaller, so the
+   buttons below stay on screen in a small window. */
+.numbers { display: grid; gap: 12px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.numbers.many { gap: 8px 12px; }
+.numbers.many .number-chip { font-size: 26px; padding: 5px 4px; }
+.number-chip { text-align: center; font-size: 34px; font-weight: 800; padding: 18px 4px;
   border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .p0 .number-chip { color: var(--p0); }
 .p1 .number-chip { color: var(--p1); }
@@ -425,12 +432,14 @@ input.w-name { flex: 1; min-width: 120px; font-size: 17px; font-weight: 600; bac
 .pool-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .pool-card > summary h2 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); flex: 1; }
 .pool-card[open] > summary { margin-bottom: 14px; }
-.pool-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px; }
-.pool-row { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 4px 6px 4px 12px; border-radius: 10px; background: var(--surface-2); }
+.pool-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 6px; }
+.pool-row { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 6px 4px 12px; border-radius: 10px; background: var(--surface-2); }
 .pool-row > .small-text { margin-left: auto; }
 .pool-name { font-weight: 600; overflow-wrap: anywhere; min-width: 110px; }
 .pool-row .label-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pool-row .small-text { white-space: nowrap; }
+/* So "Royal Rumble 2018 Women's" stays on one line next to them. */
+.pool-row > .label-tag, .pool-row > .btn { padding-left: 8px; padding-right: 8px; }
 .pool-row .confirm-inline { flex: 1; flex-wrap: wrap; }
 .pool-row .confirm-text { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .pick { animation: none; } }

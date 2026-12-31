@@ -20,7 +20,10 @@ DATA_VERSION = 1
 MIN_ENTRANTS = 10
 MAX_ENTRANTS = 60
 DEFAULT_ENTRANTS = 30
-NUMBERS_PER_PLAYER = 5
+# How many entry numbers each player gets; chosen per Rumble in Setup.
+MIN_NUMBERS = 1
+MAX_NUMBERS = 10
+DEFAULT_NUMBERS = 5
 FINAL_FOUR_SIZE = 4
 # The events (as name_key) that didn't have the default number of entrants.
 EVENT_ENTRANTS = {"royal rumble 1988": 20, "royal rumble 2011": 40,
@@ -38,6 +41,10 @@ WRESTLER_KEYS = {"player", "number", "name", "non_roster", "eliminations",
                  "opponent_eliminations", "final_four", "winner", "out"}
 RUMBLE_KEYS = {"id", "event", "label", "created", "entrants", "status", "winner",
                "wrestlers"}
+# Optional, and only there when it isn't DEFAULT_NUMBERS (see set_numbers):
+# versions before it refuse a file with keys they don't know, so they can
+# open the file as long as every Rumble has the default count.
+NUMBERS_KEY = "numbers_per_player"
 TOP_KEYS = {"version", "players", "rumbles"}
 # Optional top-level keys. A data file without "ranking" has never had a
 # ranking, so the bundled one is added (see history.seed_ranking); an empty
@@ -150,16 +157,44 @@ def check_entrants(entrants):
     return entrants
 
 
-def deal(entrants, rng):
-    """Deal 5 different numbers from 1..entrants to each player, no overlap.
+def max_numbers(entrants):
+    """The most numbers each player can get: the two never share one."""
+    return min(MAX_NUMBERS, entrants // 2)
+
+
+def check_numbers(numbers, entrants):
+    most = max_numbers(entrants)
+    if not _is_int(numbers) or not MIN_NUMBERS <= numbers <= most:
+        raise GameError(f"With {entrants} entrants, the numbers per player "
+                        f"must be a whole number from {MIN_NUMBERS} to "
+                        f"{most}.")
+    return numbers
+
+
+def numbers_per_player(r):
+    """How many entry numbers each player has in Rumble ``r``."""
+    return r.get(NUMBERS_KEY, DEFAULT_NUMBERS)
+
+
+def set_numbers(r, numbers):
+    """Store the count, or nothing when it is the default."""
+    if numbers == DEFAULT_NUMBERS:
+        r.pop(NUMBERS_KEY, None)
+    else:
+        r[NUMBERS_KEY] = numbers
+
+
+def deal(entrants, rng, numbers=DEFAULT_NUMBERS):
+    """Deal ``numbers`` different numbers from 1..entrants to each player,
+    no overlap.
 
     Returns ``[numbers of player 0, numbers of player 1]``, each sorted.
     The same ``rng`` state always gives the same deal.
     """
     check_entrants(entrants)
-    drawn = rng.sample(range(1, entrants + 1), 2 * NUMBERS_PER_PLAYER)
-    return [sorted(drawn[:NUMBERS_PER_PLAYER]),
-            sorted(drawn[NUMBERS_PER_PLAYER:])]
+    check_numbers(numbers, entrants)
+    drawn = rng.sample(range(1, entrants + 1), 2 * numbers)
+    return [sorted(drawn[:numbers]), sorted(drawn[numbers:])]
 
 
 def new_wrestler(player, number):
@@ -169,8 +204,8 @@ def new_wrestler(player, number):
             "out": False}
 
 
-def dealt_wrestlers(entrants, rng):
-    hands = deal(entrants, rng)
+def dealt_wrestlers(entrants, rng, numbers=DEFAULT_NUMBERS):
+    hands = deal(entrants, rng, numbers)
     return [new_wrestler(p, n) for p in scoring.PLAYERS for n in hands[p]]
 
 
@@ -204,7 +239,7 @@ def _check_text(value, max_length, what, allow_empty=True):
     _require(allow_empty or value.strip(), f"{what} is empty")
 
 
-def _check_wrestler(w, entrants, what):
+def _check_wrestler(w, entrants, numbers, what):
     _check_keys(w, WRESTLER_KEYS, what)
     _require(w["player"] in scoring.PLAYERS and _is_int(w["player"]),
              f"{what}: player must be 0 or 1")
@@ -216,9 +251,8 @@ def _check_wrestler(w, entrants, what):
     for key in ("eliminations", "opponent_eliminations"):
         _require(_is_int(w[key]) and 0 <= w[key] <= entrants - 1,
                  f"{what}: {key} must be from 0 to {entrants - 1}")
-    _require(w["opponent_eliminations"] <= NUMBERS_PER_PLAYER,
-             f"{what}: opponent_eliminations must be at most "
-             f"{NUMBERS_PER_PLAYER}")
+    _require(w["opponent_eliminations"] <= numbers,
+             f"{what}: opponent_eliminations must be at most {numbers}")
     _require(w["opponent_eliminations"] <= w["eliminations"],
              f"{what}: opponent_eliminations is more than eliminations")
     _require(not w["winner"] or w["final_four"],
@@ -227,7 +261,8 @@ def _check_wrestler(w, entrants, what):
 
 def check_rumble(r, what="rumble"):
     """Raise DataFileError unless ``r`` is a valid Rumble."""
-    _check_keys(r, RUMBLE_KEYS, what)
+    _check_keys({k: v for k, v in r.items() if k != NUMBERS_KEY}
+                if isinstance(r, dict) else r, RUMBLE_KEYS, what)
     _require(_is_int(r["id"]) and r["id"] >= 1, f"{what}: bad id")
     what = f"rumble {r['id']}"
     _check_text(r["event"], MAX_EVENT, f"{what}: event", allow_empty=False)
@@ -237,19 +272,22 @@ def check_rumble(r, what="rumble"):
     _require(_is_int(r["entrants"])
              and MIN_ENTRANTS <= r["entrants"] <= MAX_ENTRANTS,
              f"{what}: entrants must be from {MIN_ENTRANTS} to {MAX_ENTRANTS}")
+    numbers, most = numbers_per_player(r), max_numbers(r["entrants"])
+    _require(_is_int(numbers) and MIN_NUMBERS <= numbers <= most,
+             f"{what}: {NUMBERS_KEY} must be from {MIN_NUMBERS} to {most}")
     _require(r["status"] in STATUSES, f"{what}: unknown status")
     wrestlers = r["wrestlers"]
     _require(isinstance(wrestlers, list)
-             and len(wrestlers) == 2 * NUMBERS_PER_PLAYER,
-             f"{what}: must have {2 * NUMBERS_PER_PLAYER} wrestlers")
+             and len(wrestlers) == 2 * numbers,
+             f"{what}: must have {2 * numbers} wrestlers")
     for i, w in enumerate(wrestlers):
-        _check_wrestler(w, r["entrants"], f"{what} wrestler {i + 1}")
-    numbers = [w["number"] for w in wrestlers]
-    _require(len(set(numbers)) == len(numbers),
+        _check_wrestler(w, r["entrants"], numbers, f"{what} wrestler {i + 1}")
+    dealt = [w["number"] for w in wrestlers]
+    _require(len(set(dealt)) == len(dealt),
              f"{what}: an entry number is dealt twice")
     for p in scoring.PLAYERS:
-        _require(sum(w["player"] == p for w in wrestlers) == NUMBERS_PER_PLAYER,
-                 f"{what}: each player must have {NUMBERS_PER_PLAYER} numbers")
+        _require(sum(w["player"] == p for w in wrestlers) == numbers,
+                 f"{what}: each player must have {numbers} numbers")
     _require(sum(w["final_four"] for w in wrestlers) <= FINAL_FOUR_SIZE,
              f"{what}: more than {FINAL_FOUR_SIZE} in the final four")
     winners = [w for w in wrestlers if w["winner"]]
@@ -272,12 +310,18 @@ def upgrade_data(data):
 
     0.2.0 added each wrestler's ``out`` mark (eliminated from the match; a
     reminder on the page only, never scored): older files don't have it.
+    A default count of numbers per player (only there if typed into the
+    file by hand) is dropped, as it is never stored.
     Anything that isn't shaped as expected is left for validation to
     reject.
     """
     rumbles = data.get("rumbles") if isinstance(data, dict) else None
     for r in rumbles if isinstance(rumbles, list) else ():
-        wrestlers = r.get("wrestlers") if isinstance(r, dict) else None
+        if not isinstance(r, dict):
+            continue
+        if _is_int(r.get(NUMBERS_KEY)):
+            set_numbers(r, r[NUMBERS_KEY])
+        wrestlers = r.get("wrestlers")
         for w in wrestlers if isinstance(wrestlers, list) else ():
             if isinstance(w, dict):
                 w.setdefault("out", False)
@@ -602,6 +646,7 @@ class Game:
             won = next((w for w in r["wrestlers"] if w["winner"]), None)
             rows.append({"id": r["id"], "event": r["event"], "label": r["label"],
                          "created": r["created"], "entrants": r["entrants"],
+                         NUMBERS_KEY: numbers_per_player(r),
                          "scores": scores, "leader": scoring.leader(scores),
                          "winner": r["winner"],
                          "winner_name": won["name"] if won else ""})
@@ -628,7 +673,8 @@ class Game:
     # ---------------------------------------------------------- rumbles
 
     def create_rumble(self, event, entrants=DEFAULT_ENTRANTS, label=""):
-        """Create a Rumble in setup with freshly dealt numbers.
+        """Create a Rumble in setup with freshly dealt numbers, always
+        ``DEFAULT_NUMBERS`` each at first (see ``update_rumble``).
 
         ``event`` (required) is the Royal Rumble being watched, e.g. "Royal
         Rumble 1997"; history and stats are organized by it. ``label``
@@ -657,10 +703,12 @@ class Game:
         if r["status"] not in statuses:
             raise GameError(f"Can't {action}: this Rumble is {r['status']}.")
 
-    def update_rumble(self, rumble_id, entrants=None, label=None, event=None):
+    def update_rumble(self, rumble_id, entrants=None, label=None, event=None,
+                      numbers=None):
         """Change the event name or label (any time, even when finished:
-        they don't change scores) or the entrant count (setup only; the
-        numbers are dealt again for the new range)."""
+        they don't change scores), or the entrant count or the ``numbers``
+        per player (setup only; the numbers are dealt again). With too few
+        entrants for the numbers per player, those are lowered to fit."""
         if entrants is not None:
             check_entrants(entrants)
         if label is not None:
@@ -675,11 +723,20 @@ class Game:
             if label is not None:
                 r["label"] = label
             self._check_rename_in_ranking(data, r)
-            if entrants is not None and entrants != r["entrants"]:
+            old = r["entrants"], numbers_per_player(r)
+            total = old[0] if entrants is None else entrants
+            each = (min(old[1], max_numbers(total)) if numbers is None
+                    else check_numbers(numbers, total))
+            if total != old[0]:
                 self._in_status(r, "setup",
                                 action="change the number of entrants")
-                r["entrants"] = entrants
-                r["wrestlers"] = dealt_wrestlers(entrants, self.rng)
+            if each != old[1]:
+                self._in_status(r, "setup",
+                                action="change the numbers per player")
+            if (total, each) != old:
+                r["entrants"] = total
+                set_numbers(r, each)
+                r["wrestlers"] = dealt_wrestlers(total, self.rng, each)
             return r
         return self._change(apply)
 
@@ -696,7 +753,8 @@ class Game:
         def apply(data):
             r = self._find(data, rumble_id)
             self._in_status(r, "setup", action="re-deal the numbers")
-            r["wrestlers"] = dealt_wrestlers(r["entrants"], self.rng)
+            r["wrestlers"] = dealt_wrestlers(r["entrants"], self.rng,
+                                             numbers_per_player(r))
             return r
         return self._change(apply)
 
@@ -801,8 +859,8 @@ class Game:
         is an elimination of the other player's wrestler, which counts as
         an elimination too (2 points). Counts never go below zero, the
         opponent count never exceeds the elimination count or the
-        ``NUMBERS_PER_PLAYER`` wrestlers the other player owns, and nobody
-        can eliminate more than ``entrants - 1`` wrestlers.
+        wrestlers the other player owns (the Rumble's numbers per player),
+        and nobody can eliminate more than ``entrants - 1`` wrestlers.
         """
         if kind not in ELIMINATION_KINDS:
             raise GameError('kind must be "plain" or "opponent".')
@@ -828,10 +886,12 @@ class Game:
                     raise GameError(
                         "All remaining eliminations are of the opponent's "
                         "wrestlers. Use the minus on that counter instead.")
-            if opp > NUMBERS_PER_PLAYER:
+            numbers = numbers_per_player(r)
+            if opp > numbers:
                 raise GameError(
-                    f"The other player only has {NUMBERS_PER_PLAYER} "
-                    "wrestlers, so nobody can eliminate more of them.")
+                    f"The other player only has {numbers} "
+                    f"wrestler{'' if numbers == 1 else 's'}, so nobody can "
+                    f"eliminate more of them.")
             if elims > r["entrants"] - 1:
                 raise GameError(f"A wrestler can't eliminate more than "
                                 f"{r['entrants'] - 1} others.")

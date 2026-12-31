@@ -39,6 +39,20 @@ class DealTest(unittest.TestCase):
         a, b = G.deal(10, random.Random(3))
         self.assertEqual(sorted(a + b), list(range(1, 11)))
 
+    def test_other_counts(self):
+        rng = random.Random(4)
+        for entrants, numbers in ((10, 1), (10, 5), (20, 10), (60, 10)):
+            a, b = G.deal(entrants, rng, numbers)
+            self.assertEqual((len(a), len(b)), (numbers, numbers))
+            self.assertEqual(len(set(a) | set(b)), 2 * numbers)
+            self.assertTrue(all(1 <= n <= entrants for n in a + b))
+
+    def test_count_bounds(self):
+        for entrants, bad in ((30, 0), (30, 11), (30, -1), (10, 6), (13, 7),
+                              (30, 5.0), (30, True), (30, "5"), (30, None)):
+            with self.assertRaises(GameError, msg=(entrants, bad)):
+                G.deal(entrants, random.Random(), bad)
+
     def test_entrant_bounds(self):
         for bad in (9, 61, 0, -1, 30.0, "30", True, None):
             with self.assertRaises(GameError, msg=repr(bad)):
@@ -447,15 +461,15 @@ class WrestlerTest(GameTest):
             self.g.eliminate(self.id, 0, self.a, "opponent", 1)
 
     def test_opponent_elimination_cap(self):
-        # The other player owns only NUMBERS_PER_PLAYER wrestlers.
-        for _ in range(G.NUMBERS_PER_PLAYER):
+        # The other player owns only as many wrestlers as its numbers.
+        for _ in range(G.DEFAULT_NUMBERS):
             self.g.eliminate(self.id, 0, self.a, "opponent", 1)
         with self.assertRaises(GameError):
             self.g.eliminate(self.id, 0, self.a, "opponent", 1)
         self.g.eliminate(self.id, 0, self.a, "plain", 1)
         w = self.w(0, self.a)
         self.assertEqual((w["eliminations"], w["opponent_eliminations"]),
-                         (G.NUMBERS_PER_PLAYER + 1, G.NUMBERS_PER_PLAYER))
+                         (G.DEFAULT_NUMBERS + 1, G.DEFAULT_NUMBERS))
 
     def test_bad_elimination_args(self):
         for kind, delta in (("other", 1), ("plain", 2), ("plain", 0),
@@ -595,6 +609,64 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(i=i):
                 self.bad(change)
 
+    def test_count_of_numbers(self):
+        for numbers in (1, 5, 10):
+            data = self.with_count(numbers)
+            r = G.validate_data(copy.deepcopy(data))["rumbles"][0]
+            self.assertEqual(G.numbers_per_player(r), numbers)
+        # The default typed into the file by hand is fine, but not kept.
+        r = G.validate_data(self.with_count(5))["rumbles"][0]
+        self.assertNotIn(G.NUMBERS_KEY, r)
+
+    def test_no_count_means_five(self):
+        data = self.with_count(5)
+        del data["rumbles"][0][G.NUMBERS_KEY]
+        r = G.validate_data(data)["rumbles"][0]
+        self.assertEqual(G.numbers_per_player(r), 5)
+
+    def test_bad_counts(self):
+        for bad in (0, 11, -1, 5.0, 8.0, True, None, "5", [5]):
+            data = self.with_count(5)
+            data["rumbles"][0][G.NUMBERS_KEY] = bad
+            with self.assertRaises(G.DataFileError, msg=repr(bad)):
+                G.validate_data(data)
+        # More than half the entrants, though the wrestlers match the count.
+        data = self.with_count(6)
+        for i, w in enumerate(data["rumbles"][0]["wrestlers"]):
+            w["number"] = i + 1
+        data["rumbles"][0]["entrants"] = 12
+        G.validate_data(copy.deepcopy(data))
+        data["rumbles"][0]["entrants"] = 11
+        with self.assertRaises(G.DataFileError):
+            G.validate_data(data)
+        # The count doesn't match the wrestlers, or is missing.
+        for change in (lambda r: r.update({G.NUMBERS_KEY: 7}),
+                       lambda r: r.pop(G.NUMBERS_KEY)):
+            data = self.with_count(8)
+            change(data["rumbles"][0])
+            with self.assertRaises(G.DataFileError):
+                G.validate_data(data)
+
+    def test_opponent_eliminations_follow_the_count(self):
+        for numbers in (1, 10):
+            data = self.with_count(numbers)
+            w = data["rumbles"][0]["wrestlers"][0]
+            w.update(eliminations=numbers, opponent_eliminations=numbers)
+            G.validate_data(copy.deepcopy(data))
+            w.update(eliminations=numbers + 1,
+                     opponent_eliminations=numbers + 1)
+            with self.assertRaises(G.DataFileError):
+                G.validate_data(data)
+
+    @staticmethod
+    def with_count(numbers):
+        """A data file with one live Rumble that states its count."""
+        return {"version": 1, "players": ["A", "B"], "rumbles": [{
+            "id": 1, "event": EVENT, "label": "", "created": "2026-01-01",
+            "entrants": 30, "status": "live", "winner": None,
+            G.NUMBERS_KEY: numbers,
+            "wrestlers": G.dealt_wrestlers(30, random.Random(1), numbers)}]}
+
     def test_two_unfinished_refused(self):
         data = self.good()
         second = copy.deepcopy(data["rumbles"][0])
@@ -602,6 +674,145 @@ class ValidationTest(unittest.TestCase):
         data["rumbles"].append(second)
         with self.assertRaises(G.DataFileError):
             G.validate_data(data)
+
+
+class NumbersPerPlayerTest(GameTest):
+    """The count chosen in Setup."""
+
+    # Every key version 0.3.1 accepts: it refuses a file with any other.
+    OLD_TOP = {"version", "players", "rumbles", "ranking", "ranking_next_id",
+               "pool", "pool_next_id"}
+    OLD_RUMBLE = {"id", "event", "label", "created", "entrants", "status",
+                  "winner", "wrestlers"}
+    OLD_WRESTLER = {"player", "number", "name", "non_roster", "eliminations",
+                    "opponent_eliminations", "final_four", "winner", "out"}
+
+    def setUp(self):
+        super().setUp()
+        self.g.set_players(["Eric", "Friend"])
+        self.id = self.g.create_rumble(EVENT)[0]["id"]
+
+    def on_disk(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def new_keys(self):
+        """The keys in the saved file that 0.3.1 doesn't know."""
+        data = self.on_disk()
+        found = data.keys() - self.OLD_TOP
+        for r in data["rumbles"]:
+            found |= r.keys() - self.OLD_RUMBLE
+            for w in r["wrestlers"]:
+                found |= w.keys() - self.OLD_WRESTLER
+        return found
+
+    def hands(self):
+        r = self.g.rumble(self.id)
+        return [[w["number"] for w in r["wrestlers"] if w["player"] == p]
+                for p in (0, 1)]
+
+    def play(self):
+        self.g.start(self.id)
+        self.g.finish(self.id)
+
+    def test_default_adds_no_key_at_any_step(self):
+        self.assertEqual(self.new_keys(), set())
+        self.g.update_rumble(self.id, numbers=5)
+        self.g.redeal(self.id)
+        self.g.update_rumble(self.id, entrants=40)
+        self.assertEqual(self.new_keys(), set())
+        self.play()
+        self.g.add_ranking(rumble_id=self.id, position=1)
+        self.g.add_pool("Royal Rumble 1998")
+        self.g.reopen(self.id)
+        self.assertEqual(self.new_keys(), set())
+
+    def test_key_goes_when_back_to_five(self):
+        self.g.update_rumble(self.id, numbers=8)
+        self.assertEqual(self.new_keys(), {G.NUMBERS_KEY})
+        self.g.update_rumble(self.id, numbers=5)
+        self.assertEqual(self.new_keys(), set())
+        self.g.update_rumble(self.id, numbers=8)
+        self.g.update_rumble(self.id, entrants=10)  # lowered to 5
+        self.assertEqual(self.new_keys(), set())
+        self.g.update_rumble(self.id, numbers=3)
+        self.g.discard_rumble(self.id)
+        self.assertEqual(self.new_keys(), set())
+
+    def test_counts_deal_save_and_load(self):
+        for numbers in (1, 5, 10):
+            with self.subTest(numbers=numbers):
+                self.g.update_rumble(self.id, numbers=numbers)
+                a, b = self.hands()
+                self.assertEqual((len(a), len(b)), (numbers, numbers))
+                self.assertEqual(len(set(a + b)), 2 * numbers)
+                self.play()
+                before = copy.deepcopy(self.g.data)
+                self.g.close()
+                self.g = self.new_game()
+                self.assertFalse(self.g.store.load_failed)
+                self.assertEqual(self.g.data, before)
+                row = self.g.history()["rumbles"][0]
+                self.assertEqual(row[G.NUMBERS_KEY], numbers)
+                # The next one starts at 5 again.
+                r, _ = self.g.create_rumble(EVENT)
+                self.assertEqual(G.numbers_per_player(r), 5)
+                self.assertNotIn(G.NUMBERS_KEY, r)
+                self.id = r["id"]
+
+    def test_refused_counts(self):
+        before = copy.deepcopy(self.g.data)
+        for bad in (0, 11, -1, 5.0, True, "5"):
+            with self.assertRaises(GameError, msg=repr(bad)):
+                self.g.update_rumble(self.id, numbers=bad)
+        with self.assertRaises(GameError):
+            self.g.update_rumble(self.id, entrants=10, numbers=6)
+        self.assertEqual(self.g.data, before)
+
+    def test_redeal_keeps_the_count(self):
+        self.g.update_rumble(self.id, numbers=7)
+        before = self.hands()
+        self.g.redeal(self.id)
+        self.assertNotEqual(self.hands(), before)
+        self.assertEqual([len(x) for x in self.hands()], [7, 7])
+
+    def test_same_count_does_not_deal_again(self):
+        before = self.hands()
+        self.g.update_rumble(self.id, numbers=5, entrants=30)
+        self.assertEqual(self.hands(), before)
+
+    def test_entrants_lower_the_count_only_when_needed(self):
+        self.g.update_rumble(self.id, numbers=8)
+        self.g.update_rumble(self.id, entrants=20)
+        self.assertEqual([len(x) for x in self.hands()], [8, 8])
+        self.g.update_rumble(self.id, entrants=13)
+        self.assertEqual([len(x) for x in self.hands()], [6, 6])
+        self.g.update_rumble(self.id, entrants=30)
+        self.assertEqual([len(x) for x in self.hands()], [6, 6])
+
+    def test_locked_once_started(self):
+        self.g.start(self.id)
+        with self.assertRaises(GameError):
+            self.g.update_rumble(self.id, numbers=6)
+        self.g.finish(self.id)
+        with self.assertRaises(GameError):
+            self.g.update_rumble(self.id, numbers=6)
+        self.g.update_rumble(self.id, label="Men's")
+
+    def test_elimination_cap_follows_the_count(self):
+        for numbers in (1, 10):
+            with self.subTest(numbers=numbers):
+                self.g.update_rumble(self.id, numbers=numbers)
+                self.g.start(self.id)
+                n = self.hands()[0][0]
+                for _ in range(numbers):
+                    self.g.eliminate(self.id, 0, n, "opponent", 1)
+                with self.assertRaisesRegex(
+                        GameError, r"only has (1 wrestler|10 wrestlers),"):
+                    self.g.eliminate(self.id, 0, n, "opponent", 1)
+                self.g.eliminate(self.id, 0, n, "plain", 1)
+                self.g.finish(self.id)
+                self.id = self.g.create_rumble(EVENT)[0]["id"]
 
 
 if __name__ == "__main__":
