@@ -1,7 +1,7 @@
 # Royal Rumble Game
 
 A two-player scoring game for watching a Royal Rumble together. Each player is
-dealt 5 random entry numbers, types in the wrestler behind each one as they
+dealt random entry numbers (5 each, or any count from 1 to 10), types in the wrestler behind each one as they
 enter, and taps counters as eliminations happen. The app does the scoring,
 keeps a history of every Rumble with all-time totals, and keeps the players'
 shared ranking of the best Rumbles of all time.
@@ -94,13 +94,17 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   this Rumble** deals the numbers for it with that event's entrant count (30;
   20 for 1988, 40 for 2011, 50 for the Greatest Royal Rumble), or **Spin again** picks anew; spins change nothing and are
   not kept. You can add a [spin sound](#spin-sound). **Manage pool** unfolds the list, to add a Rumble (event and
-  optional label) or remove one. A Rumble leaves the pool by itself when you
+  optional label) or remove one. **Pick** on a row makes that one your next
+  Rumble without a spin; from there it is the same as a spin that landed on it. A Rumble leaves the pool by itself when you
   finish it or rank it; reopening it or removing it from the ranking doesn't
   put it back. With an empty pool, add a
   Rumble first.
-- **Setup** shows each player's 5 dealt numbers. Re-deal as often as you like,
-  change the entrant count (deals again), or discard. **Start Rumble** locks
-  the numbers.
+- **Setup** shows each player's dealt numbers. Choose how many **numbers per
+  player** (1 to 10, the same for both; every new Rumble starts at 5), change
+  the entrant count, re-deal as often as you like, or discard. Changing either
+  count deals again. The two players never share a number, so at most half the
+  entrants can be chosen: with 10 entrants, 5 each. Fewer entrants lower the
+  count if it no longer fits. **Start Rumble** locks all of it.
 - **Live** shows the event name and label (both editable at the top) and has
   a panel per player with the running total, and a card per
   wrestler: entry number, name (type it when they come out; it saves as you
@@ -122,7 +126,8 @@ Catppuccin, Gruvbox, Dracula, Tokyo Night); the choice is remembered.
   average, and how often their wrestler won the Rumble), then the finished
   Rumbles grouped by event: each event with both players' points for it (and
   who is ahead), then each of its Rumbles (e.g. Men's and Women's) with their
-  scores. Click one to see its final card, read-only; its event name and
+  scores, entrants and numbers per player. The all-time totals count every
+  Rumble the same, however many numbers it had. Click one to see its final card, read-only; its event name and
   label can still be corrected there, and **Reopen…** makes it live again to
   fix a mistake.
   **⬇ CSV** downloads one row per wrestler of every finished Rumble (for
@@ -151,7 +156,7 @@ it, the page says so and offers what can be done (start over, try again).
 | --- | --- |
 | ![Setup](docs/screenshots/setup.png) | ![History](docs/screenshots/history.png) |
 
-| Next Rumble: the wheel | Next Rumble: the slot machine |
+| Next Rumble: the wheel | Next Rumble: the slot machine, with Manage pool open |
 | --- | --- |
 | ![The wheel](docs/screenshots/picker-wheel.png) | ![The slot machine](docs/screenshots/picker-slot.png) |
 
@@ -203,8 +208,9 @@ mistake never leaves a stale total. All of it lives in
   (up to 40 characters, e.g. "Men's") tells apart Rumbles of the same event.
   Both can be changed any time, even after the Rumble is finished.
 - A Rumble has 10 to 60 entrants (default 30). Each player gets 5 different
-  numbers from 1 to that count, never the same number as the other player.
-  Numbers can be re-dealt, and the entrant count changed, only before the
+  numbers from 1 to that count, or any other amount from 1 to 10 that is at
+  most half the entrants; both players get the same amount, and never the same
+  number. Numbers can be re-dealt, and the two counts changed, only before the
   Rumble starts.
 - Only one Rumble is in setup or live at a time.
 - Wrestlers can only be edited while the Rumble is live. A finished Rumble is
@@ -212,7 +218,7 @@ mistake never leaves a stale total. All of it lives in
 - Eliminations go up and down one at a time. A counter never goes below zero,
   eliminations of the opponent's wrestlers are always counted in the
   eliminations too, and no wrestler eliminates more than `entrants - 1`, or
-  more than the 5 wrestlers the other player owns.
+  more than the wrestlers the other player owns (the numbers per player).
 - Ticking winner also ticks final four; final four can't be unticked while
   winner is ticked. One winner per Rumble, at most four in the final four.
 - A Rumble can be finished without a winner: the winner tick is only for
@@ -248,7 +254,7 @@ Rumble or wrestler) with a `detail` message meant for the players.
 | `POST /api/players` | `{"names": [a, b]}`: set or rename the two players |
 | `POST /api/rumbles` | `{"event": "Royal Rumble 1997", "entrants": 30, "label": ""}`: create a Rumble and deal the numbers (`event` required, the others optional) |
 | `GET /api/rumbles/{id}` | One Rumble with its points |
-| `PATCH /api/rumbles/{id}` | `{"event"?, "label"?, "entrants"?}`: event and label any time, entrants only in setup (re-deals) |
+| `PATCH /api/rumbles/{id}` | `{"event"?, "label"?, "entrants"?, "numbers_per_player"?}`: event and label any time, the other two only in setup (re-deals). Fewer entrants lower the numbers per player if needed |
 | `DELETE /api/rumbles/{id}` | Discard a Rumble that is still in setup |
 | `POST /api/rumbles/{id}/redeal` | Deal new numbers (setup only) |
 | `POST /api/rumbles/{id}/start`, `/finish`, `/reopen` | setup → live → finished (winner optional) → live again |
@@ -298,6 +304,11 @@ way as SaltyBet's:
   file keeps its permissions.
 - `royalrumble.json.lock` makes sure only one copy of the app uses the file.
 
+A Rumble with another count than 5 numbers per player has it in
+`numbers_per_player`; without that key the count is 5, and a count of 5 is
+never written. Versions up to 0.3.1 refuse a file with that key, so you can go
+back to one of them only as long as no Rumble in the file has another count.
+
 ### Bundled Rumbles
 
 `royalrumble/data/history.json` holds past Rumbles that ship with every
@@ -345,8 +356,8 @@ can't be opened by 0.2.x or older versions of the app.
 The tests only ever use temporary folders, never your real data file. They
 run on Linux and Windows with Python 3.11 and 3.13 in GitHub Actions.
 
-The spin sound also has a test in a real browser, skipped unless Playwright
-and a browser for it are installed:
+The spin sound, Setup and picking from the pool also have tests in a real
+browser, skipped unless Playwright and a browser for it are installed:
 
 ```sh
 .venv/bin/pip install -e ".[dev,browser]"

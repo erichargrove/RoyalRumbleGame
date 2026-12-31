@@ -4,7 +4,7 @@ Status: plan agreed with Eric on 2026-12-21. Written by the Planner bot. Updated
 
 ## What it is
 
-Two players watch a Royal Rumble together. For each Rumble, the app deals each player 5 random, different entry numbers. While watching, they type in the wrestler behind each number and tap counters as things happen. The app does all the scoring and keeps a history of every Rumble plus all-time totals.
+Two players watch a Royal Rumble together. For each Rumble, the app deals each player random, different entry numbers (5 each unless changed). While watching, they type in the wrestler behind each number and tap counters as things happen. The app does all the scoring and keeps a history of every Rumble plus all-time totals.
 
 ## Decisions
 
@@ -13,8 +13,8 @@ Two players watch a Royal Rumble together. For each Rumble, the app deals each p
 | Players | Exactly two. Names set once (stored), reused each Rumble. |
 | Event name | Required for every Rumble: the Royal Rumble event being watched, e.g. "Royal Rumble 1997". Entered when creating the Rumble, editable afterward (even once finished). History and stats are organized by it. Cleaned like other names (trimmed, NFC, at most 60 characters, no control or invisible characters). |
 | Entrants per Rumble | Configurable when creating a Rumble, default 30 (20, 40, 50 or any whole number from 10 to 60; 50 is for the Greatest Royal Rumble). Men's and women's Rumbles are simply separate Rumbles; an optional label (e.g. "Men's") is stored with each. |
-| Dealing numbers | 5 unique numbers per player, drawn from 1..N with no overlap between players. Numbers can be re-dealt until the Rumble is started. |
-| Unassigned numbers | Not tracked at all. The app only tracks the 10 wrestlers the players own. |
+| Dealing numbers | 5 unique numbers per player by default (1 to 10, see "Numbers per player"), drawn from 1..N with no overlap between players. Numbers can be re-dealt until the Rumble is started. |
+| Unassigned numbers | Not tracked at all. The app only tracks the wrestlers the players own. |
 | Wrestler name | Typed live per number (name field next to each number), plus a "non-roster" checkbox (celebrity, announce team, etc.). |
 | Eliminations | A tally per wrestler, no victims recorded. Two buttons per wrestler: "+ Elimination" (+1 point) and "+ Elimination of opponent's wrestler" (counts as an elimination AND adds the extra point, so +2). A minus button next to each counter fixes mistakes. |
 | Co-eliminations | Each credited wrestler just gets its own tap, so each earns its points. Nothing special is needed. |
@@ -83,7 +83,7 @@ Each Rumble is labeled with the event being watched ("Royal Rumble 1997"), so hi
 ## Screens
 
 1. **Home**: start a new Rumble (since 0.3.0 by spinning for it, see "Next Rumble picker"), continue the live one, link to history. First run asks for the two player names.
-2. **Setup**: shows each player's 5 dealt numbers, with a "Re-deal" button. "Start Rumble" locks the numbers.
+2. **Setup**: shows each player's dealt numbers and how many each gets (5 at first, see "Numbers per player"), with a "Re-deal" button. "Start Rumble" locks the numbers.
 3. **Live**: shows the event name (editable) and label, then two player panels side by side with a running total each. Each wrestler card shows its number, name field, non-roster checkbox, the two plus buttons with minus buttons and counts, final-four and winner checkboxes, and its points. Layout is designed for a desktop browser window; large, easy-to-click buttons.
 4. **History**: all-time totals, then past Rumbles grouped by event name, which is the main identifier: each event shows each player's score for that event, and each of its Rumbles (by label) with its scores; open one to see its final card (read-only unless "reopen" is pressed). The event name and label can be corrected there.
 
@@ -92,7 +92,7 @@ Each Rumble is labeled with the event being watched ("Royal Rumble 1997"), so hi
 - `GET /api/state`: players, current Rumble, history summary.
 - `POST /api/players`: set the two player names.
 - `POST /api/rumbles`: create (event, required; entrants; label), dealing numbers.
-- `PATCH /api/rumbles/{id}`: change event or label (any time) or entrants (setup only).
+- `PATCH /api/rumbles/{id}`: change event or label (any time), or entrants or numbers per player (setup only).
 - `POST /api/rumbles/{id}/redeal`: only while status is `setup`.
 - `POST /api/rumbles/{id}/start`, `.../finish`, `.../reopen`.
 - `PATCH /api/rumbles/{id}/wrestlers/{player}/{number}`: name, non_roster, final_four, winner.
@@ -271,3 +271,27 @@ The name is fixed: exactly `spin.mp3` (Eric chose this over "any mp3 in the fold
 - **`/api/state` says whether there is a sound** (`spin_sound`), and the page only asks for the file then, so a missing one is no error in the browser's console either.
 - **Other sites can't find out about the file**: `Cross-Origin-Resource-Policy: same-origin` on both the file and the 404.
 - **`packaging/build.py` stops** if an audio file, or anything named `sounds`, ends up in the built program. `.gitignore` covers the same names, in any case.
+
+## Numbers per player and picking a Rumble (added 2026-12-30)
+
+Two features that ship together in one release.
+
+### Numbers per player
+- **Chosen in Setup**, from 1 to 10, the same for both players. Every new Rumble starts at 5.
+- **At most half the entrants**, as the two players never share a number: a 10-entrant Rumble allows 5. Changing the entrants lowers the count if it no longer fits (it isn't raised again afterwards).
+- **Changing the count or the entrants deals again.** Starting the Rumble locks both.
+- **The cap on eliminations of the other player's wrestlers** is the Rumble's own count.
+- **Each Rumble shows its count** (Live, its final card, History and both exports). All-time totals are unchanged: they add up every Rumble the same way.
+- **Saved data:** `"numbers_per_player": 8` in a Rumble, **only when it isn't 5**; a missing count means 5. Versions up to 0.3.1 refuse keys they don't know, so they still open the data file until a Rumble with another count is saved. The data file version stays 1.
+
+### Pick from the pool
+- Every row of **Manage pool** has a **Pick** button. It leads to the same confirm screen as a spin that landed on that Rumble, with **Start this Rumble** and **Spin again**.
+- Picking sends and saves nothing. The entry leaves the pool when the Rumble is finished or ranked, as before.
+
+### Decisions made while building
+- **The count is a row of buttons 1 to 10**; one click deals again. Those that don't fit the entrants are disabled.
+- **The API sets the count with `PATCH /api/rumbles/{id}`** (`numbers_per_player`); creating a Rumble always gives 5. A count sent together with too few entrants is refused; entrants on their own lower it.
+- **A 5 typed into the data file by hand** is accepted and dropped at the next save.
+- **`numbers_per_player` is the last column of the Rumbles CSV**, so the other columns stay where they were.
+- **Pick waits while a spin is going on**, like adding and removing, and the page scrolls up to the pick.
+- **Bundled Rumbles are still recognised by their dealt numbers and entrants**, unchanged.

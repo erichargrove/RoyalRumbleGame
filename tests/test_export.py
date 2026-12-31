@@ -174,6 +174,22 @@ class ExportTest(unittest.TestCase):
                 self.assertEqual(c.get(url, headers={"host": "evil.example"})
                                  .status_code, 403, url)
 
+    def test_numbers_per_player(self):
+        self.finish()
+        before = len(self.rows())
+        r, _ = self.g.create_rumble("Royal Rumble 1999")
+        self.g.update_rumble(r["id"], numbers=2)
+        self.g.start(r["id"])
+        self.g.finish(r["id"])
+        rows = self.rows()
+        self.assertEqual({x["numbers_per_player"] for x in rows[:before]},
+                         {"5"})
+        self.assertEqual([x["numbers_per_player"] for x in rows[before:]],
+                         ["2"] * 4)
+        counts = [x["numbers_per_player"]
+                  for x in export.to_json(self.g.data)["rumbles"]]
+        self.assertEqual(counts, [5] * (len(counts) - 1) + [2])
+
 
 if __name__ == "__main__":
     unittest.main()

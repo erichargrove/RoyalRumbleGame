@@ -10,12 +10,13 @@ import io
 from datetime import datetime
 
 from . import __version__, scoring
-from .game import pool_rows, ranking_rows
+from .game import (NUMBERS_KEY, numbers_per_player, pool_rows,
+                   ranking_rows)
 
 CSV_COLUMNS = [
     "rumble_id", "event", "label", "date", "created_utc", "entrants", "player", "number", "wrestler",
     "non_roster", "eliminations", "opponent_eliminations", "final_four",
-    "winner", "points", "player_total", "rumble_won_by",
+    "winner", "points", "player_total", "rumble_won_by", "numbers_per_player",
 ]
 
 # A cell starting with one of these is a formula in spreadsheet apps
@@ -59,6 +60,7 @@ def to_json(data):
         lead = scoring.leader(scores)
         rumbles.append({
             **r,
+            NUMBERS_KEY: numbers_per_player(r),
             "scores": scores,
             "won_by": None if lead is None else players[lead],
             "wrestlers": [{**w, "points": scoring.wrestler_points(w)}
@@ -101,7 +103,7 @@ def to_csv(data, tz=None):
                 players[w["player"]], w["number"], w["name"], w["non_roster"],
                 w["eliminations"], w["opponent_eliminations"],
                 w["final_four"], w["winner"], scoring.wrestler_points(w),
-                scores[w["player"]], won_by)])
+                scores[w["player"]], won_by, numbers_per_player(r))])
     return out.getvalue()
 
 

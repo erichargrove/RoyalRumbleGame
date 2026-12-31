@@ -97,7 +97,10 @@ def rumble_view(r, players):
     for w in r["wrestlers"]:
         wrestlers.append({**w, "points": scoring.wrestler_breakdown(w)})
     scores = scoring.rumble_scores(r)
-    return {**r, "wrestlers": wrestlers, "scores": scores,
+    return {**r, rules.NUMBERS_KEY: rules.numbers_per_player(r),
+            # The most it can be, for the choice in Setup.
+            "max_numbers": rules.max_numbers(r["entrants"]),
+            "wrestlers": wrestlers, "scores": scores,
             "leader": scoring.leader(scores), "players": list(players)}
 
 
@@ -224,6 +227,9 @@ class Session:
                 "min_entrants": rules.MIN_ENTRANTS,
                 "max_entrants": rules.MAX_ENTRANTS,
                 "default_entrants": rules.DEFAULT_ENTRANTS,
+                "min_numbers": rules.MIN_NUMBERS,
+                "max_numbers": rules.MAX_NUMBERS,
+                "default_numbers": rules.DEFAULT_NUMBERS,
                 "max_player_name": rules.MAX_PLAYER_NAME,
                 "max_wrestler_name": rules.MAX_WRESTLER_NAME,
                 "max_label": rules.MAX_LABEL,
@@ -259,6 +265,7 @@ class NewRumble(Body):
 class RumbleChange(Body):
     event: StrictStr | None = None
     entrants: StrictInt | None = None
+    numbers_per_player: StrictInt | None = None
     label: StrictStr | None = None
 
 
@@ -491,7 +498,7 @@ def create_app(session: Session | None = None, data_file=None,
     def update_rumble(rumble_id: int, body: RumbleChange):
         return change(rumble_id, lambda g: g.update_rumble(
             rumble_id, entrants=body.entrants, label=body.label,
-            event=body.event))
+            event=body.event, numbers=body.numbers_per_player))
 
     @app.delete("/api/rumbles/{rumble_id}")
     def discard_rumble(rumble_id: int):
